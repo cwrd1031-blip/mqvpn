@@ -247,6 +247,7 @@ set(MQVPN_LIB_SOURCES
     src/redundant_tx.c
     src/dedup_rx.c
     src/dgram_fq.c
+    src/dgram_tx.c
     src/addr_pool.c
     src/auth.c
     src/log.c
@@ -695,6 +696,18 @@ if(BUILD_TESTING)
         ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
     target_link_libraries(test_bind_winsock ws2_32)
     add_test(NAME test_bind_winsock COMMAND test_bind_winsock)
+    # Real Windows wake events and loopback sockets, no adapter or admin rights.
+    add_executable(test_wintun tests/test_wintun.c src/platform/windows/mgmt_win_charset.c src/log.c)
+    target_include_directories(test_wintun PRIVATE
+        ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/platform/windows
+        ${WINTUN_INCLUDE_DIR})
+    if(Libevent_FOUND)
+        target_link_libraries(test_wintun libevent::core ws2_32 iphlpapi ole32)
+    else()
+        target_include_directories(test_wintun PRIVATE ${EVENT_INCLUDE_DIR})
+        target_link_libraries(test_wintun ${EVENT_LIB} ws2_32 iphlpapi ole32)
+    endif()
+    add_test(NAME test_wintun COMMAND test_wintun)
     # Re-add decision shared with the POSIX path monitors (header only; own
     # checks, not assert(), so the Release CI build is fine).
     add_executable(test_path_readd tests/test_path_readd.c)
@@ -769,7 +782,7 @@ if(BUILD_TESTING)
     endforeach()
     if(MSVC)
         # same gate as the product build; target-scoped options are not inherited
-        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_path_readd test_path_line test_clock_source test_mgmt_win_charset test_mgmt_group test_log_file
+        foreach(t test_cert_identity test_cert_verify_win test_bind_winsock test_wintun test_path_readd test_path_line test_clock_source test_mgmt_win_charset test_mgmt_group test_log_file
                   test_cmp_error test_cmp_endpoint test_mgmt_dispatch test_mgmt_session test_mgmt_status test_mgmt_paths test_mgmt_stats test_mgmt_events test_mgmt_obs test_mgmt_provider_common test_mgmt_conn test_session_ctl mgmt_endpoint_host mgmt_raw_client)
             target_compile_options(${t} PRIVATE /WX /utf-8)
             target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -1272,12 +1285,18 @@ if(BUILD_TESTING)
 
     # The Android platform's reactor (src/platform/android/, platform code:
     # never in MQVPN_LIB_SOURCES) over real loopback sockets, a real
-    # unconnected client and the archive's own posix bind — no seam, so the
-    # bind sources are not re-listed. Linux only: eventfd.
+    # unconnected client and the archive's own posix bind — no compile-time
+    # seam, so the bind sources are not re-listed. The TUN cases wrap three
+    # library calls at link time for what an unconnected client cannot
+    # produce (backpressure, a callback fired inside a drain); each wrapper is
+    # the real function unless a case arms it. Linux only: eventfd.
     add_executable(test_android_reactor tests/test_android_reactor.c
                    src/platform/android/reactor.c)
     target_include_directories(test_android_reactor PRIVATE src include src/platform/android)
-    target_link_libraries(test_android_reactor mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} pthread dl m stdc++)
+    target_link_libraries(test_android_reactor mqvpn_lib ${XQUIC_LIB} ${SSL_LIB} ${CRYPTO_LIB} pthread dl m stdc++
+        -Wl,--wrap=mqvpn_client_get_interest
+        -Wl,--wrap=mqvpn_client_on_tun_packet
+        -Wl,--wrap=mqvpn_bind_posix_path_drain)
     set_target_properties(test_android_reactor PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
     add_test(NAME test_android_reactor COMMAND test_android_reactor)
 
