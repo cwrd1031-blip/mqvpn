@@ -52,6 +52,7 @@ import com.mqvpn.app.data.splitChoice
 import com.mqvpn.app.ui.LogEvent
 import com.mqvpn.app.ui.MqvpnViewModel
 import com.mqvpn.app.ui.PasteLinkButton
+import com.mqvpn.app.ui.ScanQrButton
 import com.mqvpn.app.ui.SettingsViewModel
 import com.mqvpn.app.ui.components.Hairline
 import com.mqvpn.app.ui.components.LAST_PATH_CAPTION
@@ -115,7 +116,10 @@ fun SettingsScreen(
             SectionLabel("Server")
             MqCard(padding = PaddingValuesRows) {
                 Column {
-                    PasteLinkButton(settingsVm)
+                    Row {
+                        PasteLinkButton(settingsVm)
+                        ScanQrButton(settingsVm)
+                    }
                     Hairline()
                     Column(Modifier.padding(vertical = 8.dp)) {
                         OutlinedTextField(

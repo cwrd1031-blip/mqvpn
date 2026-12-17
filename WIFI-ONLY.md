@@ -1,7 +1,7 @@
 # mqvpn Wi-Fi (VPN only on Wi-Fi)
 
 A build of the open-source mqvpn Android app (Apache-2.0, https://github.com/mqvpn/mqvpn,
-tag `v0.24.0`) with one added feature: **VPN only on Wi-Fi**.
+tag `v0.24.0`) with two added features: **VPN only on Wi-Fi** and **Scan QR code** (import a connection link from its QR code; uses Google Play services' scanner, no camera permission).
 
 - Settings → Wi-Fi → "VPN only on Wi-Fi" (can be switched while connected).
 - When the phone joins any Wi-Fi: waits 3 s, then connects with the saved server settings.
@@ -11,7 +11,7 @@ tag `v0.24.0`) with one added feature: **VPN only on Wi-Fi**.
 
 Phone setup (once):
 1. Turn **Always-on VPN off** for every VPN app (Settings → Connections → More connection settings → VPN → gear).
-2. Install the APK, paste the connection link, tap Connect once (grants the VPN permission).
+2. Install the APK, paste the connection link (or tap Scan QR code), tap Connect once (grants the VPN permission).
 3. Turn on Settings → "VPN only on Wi-Fi" and allow "Battery: Unrestricted" when asked
    (otherwise Android blocks a background app from starting the VPN).
 

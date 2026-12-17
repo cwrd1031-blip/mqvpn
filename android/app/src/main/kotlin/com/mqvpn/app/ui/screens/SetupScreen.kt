@@ -51,6 +51,7 @@ import com.mqvpn.app.data.DemoSettings
 import com.mqvpn.app.data.ServerAddressField
 import com.mqvpn.app.ui.MqvpnViewModel
 import com.mqvpn.app.ui.PasteLinkButton
+import com.mqvpn.app.ui.ScanQrButton
 import com.mqvpn.app.ui.SettingsViewModel
 import com.mqvpn.app.ui.components.UseOffSegmented
 import com.mqvpn.app.ui.theme.LocalMqColors
@@ -101,7 +102,10 @@ fun SetupScreen(vm: MqvpnViewModel, settingsVm: SettingsViewModel, onDone: () ->
                         "Your server admin gives you these two values. On your own server, run mqvpn --genkey to create a key.",
                         color = c.t2, fontSize = 13.sp, lineHeight = 19.sp,
                     )
-                    PasteLinkButton(settingsVm)
+                    Row {
+                        PasteLinkButton(settingsVm)
+                        ScanQrButton(settingsVm)
+                    }
                     OutlinedTextField(
                         value = addr,
                         onValueChange = settingsVm::editAddress,
