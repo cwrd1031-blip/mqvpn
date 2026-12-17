@@ -1,7 +1,8 @@
-name: Wi-Fi APK (unsigned)
+name: Wi-Fi APK
 
-# Builds this branch's Android app and attaches the UNSIGNED APK to a draft release.
-# Signing happens outside CI with the owner's key (not stored on GitHub).
+# Builds this branch's Android app. With the signing secrets set
+# (MQVPN_WIFI_KEYSTORE_B64, MQVPN_WIFI_KEYSTORE_PASSWORD) the APK is signed with the
+# owner's key and published as a release; without them an unsigned APK goes to a draft.
 
 on:
   workflow_dispatch:
@@ -13,6 +14,8 @@ permissions:
 
 env:
   NDK_VERSION: "30.0.16248370"
+  # SHA-256 of the owner's signing certificate; a wrong secret fails the job.
+  CERT_SHA256: "b019efae5fd6687d71a4825f8076bdf6a768602ac82e8ffd88fe0126327c5cd7"
 
 jobs:
   build:
@@ -40,18 +43,61 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Gradle build (unsigned release APK)
+      - name: Set up signing key
+        env:
+          KS_B64: ${{ secrets.MQVPN_WIFI_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.MQVPN_WIFI_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            {
+              echo "MQVPN_KEYSTORE_PATH=$RUNNER_TEMP/release.p12"
+              echo "MQVPN_KEYSTORE_PASSWORD=$KS_PASS"
+              echo "MQVPN_KEY_ALIAS=mqvpnwifi"
+              echo "MQVPN_KEY_PASSWORD=$KS_PASS"
+              echo "SIGNED=true"
+            } >> "$GITHUB_ENV"
+          else
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::Signing secrets not set: building an unsigned APK"
+          fi
+
+      - name: Gradle build (release APK)
         working-directory: android
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Attach APK to a draft release
+      - name: Clear signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.p12"
+          printf 'MQVPN_KEYSTORE_PATH=\nMQVPN_KEYSTORE_PASSWORD=\nMQVPN_KEY_ALIAS=\nMQVPN_KEY_PASSWORD=\n' >> "$GITHUB_ENV"
+
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" mqvpn-wifi-unsigned.apk
-          gh release create "wifi-build-${{ github.run_number }}" --draft --target "${{ github.sha }}" \
-            --title "mqvpn Wi-Fi build ${{ github.run_number }} (unsigned)" \
-            --notes "Branch wifi-only, commit ${{ github.sha }}. Unsigned: sign before installing." \
-            mqvpn-wifi-unsigned.apk
+          VNAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts | head -1)
+          SHORT=$(git rev-parse --short HEAD)
+          if [ "$SIGNED" = true ]; then
+            APK=android/app/build/outputs/apk/release/app-release.apk
+            test -f "$APK"
+            APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+            "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
+            got=$(sed -n 's/.*certificate SHA-256 digest: //p' certs.txt | head -1)
+            [ "$got" = "$CERT_SHA256" ] || { echo "::error::APK signed with an unexpected key ($got)"; exit 1; }
+            OUT="mqvpn-wifi-${VNAME}.apk"
+            cp "$APK" "$OUT"
+            SUM=$(sha256sum "$OUT" | cut -d' ' -f1)
+            gh release create "v${VNAME}-b${{ github.run_number }}" --target "${{ github.sha }}" \
+              --title "mqvpn Wi-Fi ${VNAME} (build ${{ github.run_number }})" \
+              --notes "Android app with **VPN only on Wi-Fi** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
+              "$OUT"
+          else
+            APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+            cp "$APK" mqvpn-wifi-unsigned.apk
+            gh release create "wifi-build-${{ github.run_number }}" --draft --target "${{ github.sha }}" \
+              --title "mqvpn Wi-Fi build ${{ github.run_number }} (unsigned)" \
+              --notes "Branch wifi-only, commit ${SHORT}. Unsigned: sign before installing." \
+              mqvpn-wifi-unsigned.apk
+          fi

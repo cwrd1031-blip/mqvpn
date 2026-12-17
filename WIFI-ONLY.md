@@ -18,4 +18,4 @@ Phone setup (once):
 Package id is `org.mqvpn.app.wifi`, app name "mqvpn Wi-Fi", so it installs next to the official app.
 Only one VPN runs at a time: uninstall or stop using the official app on that phone.
 
-Build: `.github/workflows/wifi-apk.yml` (branch `wifi-only`) attaches an unsigned APK to a draft release; it is signed outside CI with a key kept off GitHub.
+Build: `.github/workflows/wifi-apk.yml` (branch `wifi-only`) signs the APK with the owner's key from the repo secrets MQVPN_WIFI_KEYSTORE_B64 / MQVPN_WIFI_KEYSTORE_PASSWORD and publishes a release (unsigned draft if the secrets are missing).
