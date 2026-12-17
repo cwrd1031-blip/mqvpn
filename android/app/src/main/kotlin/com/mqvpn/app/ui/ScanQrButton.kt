@@ -3,38 +3,32 @@
 
 package com.mqvpn.app.ui
 
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
-import androidx.activity.compose.rememberLauncherForActivityResult
 import com.mqvpn.app.ui.theme.LocalMqColors
 
 /**
- * Scans an mqvpn:// QR code with the ZXing scanner bundled in the app (works without Google
- * Play services) and hands the text to the same import flow as "Paste connection link".
- * The scanner asks for the camera permission the first time it opens.
+ * Opens [QrScanActivity] (CameraX + zxing-cpp, bundled; no Google Play services) and hands the
+ * scanned text to the same import flow as "Paste connection link".
  */
 @Composable
 fun ScanQrButton(settingsVm: SettingsViewModel, modifier: Modifier = Modifier) {
     val c = LocalMqColors.current
-    val launcher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        // contents is null when the user backed out: nothing to offer then.
-        result.contents?.let { settingsVm.offerLink(it) }
+    val ctx = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) {
+            r.data?.getStringExtra(QrScanActivity.EXTRA_TEXT)?.let { settingsVm.offerLink(it) }
+        }
     }
-    TextButton(
-        {
-            launcher.launch(
-                ScanOptions()
-                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setPrompt("Scan the mqvpn connection QR code")
-                    .setBeepEnabled(false)
-                    .setOrientationLocked(false),
-            )
-        },
-        modifier,
-    ) { Text("Scan QR code", color = c.accent, fontSize = 13.sp) }
+    TextButton({ launcher.launch(Intent(ctx, QrScanActivity::class.java)) }, modifier) {
+        Text("Scan QR code", color = c.accent, fontSize = 13.sp)
+    }
 }
