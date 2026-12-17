@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         val link = takeLink(intent)
         if (savedInstanceState == null && !fromHistory && link != null) settingsVm.offerLink(link)
+        // Opening the app (re)starts the Wi-Fi watcher if "VPN only on Wi-Fi" is on.
+        com.mqvpn.app.wifi.WifiAuto.sync(this)
         enableEdgeToEdge()
         setContent {
             MqvpnTheme {

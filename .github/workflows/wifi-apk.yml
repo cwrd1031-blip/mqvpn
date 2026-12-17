@@ -1,0 +1,57 @@
+name: Wi-Fi APK (unsigned)
+
+# Builds this branch's Android app and attaches the UNSIGNED APK to a draft release.
+# Signing happens outside CI with the owner's key (not stored on GitHub).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wifi-only]
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: "30.0.16248370"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
+          test -d "$ANDROID_HOME/ndk/${NDK_VERSION}"
+
+      - name: Native build (arm64-v8a)
+        run: |
+          scripts/build_android.sh --abi arm64-v8a --ndk "$ANDROID_HOME/ndk/${NDK_VERSION}" | tail -40
+          scripts/stage_apk_license_assets.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Gradle build (unsigned release APK)
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Attach APK to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" mqvpn-wifi-unsigned.apk
+          gh release create "wifi-build-${{ github.run_number }}" --draft --target "${{ github.sha }}" \
+            --title "mqvpn Wi-Fi build ${{ github.run_number }} (unsigned)" \
+            --notes "Branch wifi-only, commit ${{ github.sha }}. Unsigned: sign before installing." \
+            mqvpn-wifi-unsigned.apk

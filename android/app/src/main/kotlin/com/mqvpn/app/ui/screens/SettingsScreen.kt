@@ -61,6 +61,7 @@ import com.mqvpn.app.ui.eventText
 import com.mqvpn.app.ui.serverSchedulerLine
 import com.mqvpn.app.ui.theme.LocalMqColors
 import com.mqvpn.app.ui.theme.MqColors
+import com.mqvpn.app.wifi.WifiAutoSection
 import com.mqvpn.sdk.core.MqvpnSdk
 import com.mqvpn.sdk.core.model.MqvpnState
 import java.text.SimpleDateFormat
@@ -175,6 +176,8 @@ fun SettingsScreen(
                 }
             }
         }
+
+        WifiAutoSection { content -> MqCard(padding = PaddingValuesRows) { content() } }
 
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             SectionLabel("Protection")
