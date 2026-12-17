@@ -32,8 +32,8 @@ android {
         applicationId = "org.mqvpn.app.wifi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 54
-        versionName = "0.24.0-wifi3"
+        versionCode = 55
+        versionName = "0.24.0-wifi4"
         // arm64-v8a only: must match sdk-native's abiFilters. Adding ABIs here
         // without updating sdk-native produces APKs that crash with
         // UnsatisfiedLinkError on those ABIs (no .so packaged).
@@ -101,9 +101,8 @@ dependencies {
     implementation("androidx.hilt:hilt-navigation-compose:1.4.0")
     implementation("androidx.navigation:navigation-compose:2.10.2")
 
-    // QR scan of connection links (Google code scanner, no camera permission)
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    implementation("com.google.android.gms:play-services-base:18.5.0") // ModuleInstall
+    // QR scan of connection links (ZXing, bundled: no Google Play services needed)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // DataStore
     implementation("androidx.datastore:datastore-preferences:1.3.0")

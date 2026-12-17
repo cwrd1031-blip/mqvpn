@@ -91,7 +91,7 @@ jobs:
             SUM=$(sha256sum "$OUT" | cut -d' ' -f1)
             gh release create "v${VNAME}-b${{ github.run_number }}" --target "${{ github.sha }}" \
               --title "mqvpn Wi-Fi ${VNAME} (build ${{ github.run_number }})" \
-              --notes "Android app with **VPN only on Wi-Fi** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
+              --notes "Android app with **VPN only on Wi-Fi** and **Scan QR code** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
               "$OUT"
           else
             APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
