@@ -3,6 +3,9 @@
 
 package com.mqvpn.app.wifi
 
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -19,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.mqvpn.app.ui.components.Hairline
 import com.mqvpn.app.ui.components.SectionLabel
 import com.mqvpn.app.ui.components.ToggleRow
 import com.mqvpn.app.ui.theme.LocalMqColors
@@ -49,12 +53,32 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                     "Always-on VPN",
                     "Keep the VPN connected on any network: connects after a restart and again after " +
                         "any disconnect. Turn this off to disconnect.",
-                    always, enabled = true, last = false,
+                    always, enabled = true, last = true,
                 ) { v ->
                     WifiAuto.setAlwaysOn(ctx, v)
                     always = v
                     if (v) { on = false; askBattery() }
                 }
+                // Same approach as WireGuard / Mullvad / OpenVPN for Android: the system setting
+                // is the most robust always-on, but only the user can switch it.
+                Column(Modifier.padding(bottom = 8.dp)) {
+                    Text(
+                        "Most reliable: Android's own Always-on VPN (tap the gear next to mqvpn Wi-Fi). " +
+                            "Android then keeps the VPN up itself and can block traffic without it. " +
+                            "Do not combine it with VPN only on Wi-Fi.",
+                        color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,
+                    )
+                    TextButton({
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }.onFailure {
+                            Toast.makeText(ctx, "This device has no VPN settings screen", Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("Open Android VPN settings", color = c.accent, fontSize = 12.sp) }
+                }
+                Hairline()
                 ToggleRow(
                     "VPN only on Wi-Fi",
                     "Connect by itself when the phone joins Wi-Fi. With no Wi-Fi the VPN is turned off after 30 s, also if started by hand. " +
