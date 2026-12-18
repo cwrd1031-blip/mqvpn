@@ -19,10 +19,6 @@ import androidx.core.content.getSystemService
 object WifiAuto {
     private const val PREFS = "wifi_auto"
     private const val KEY_ENABLED = "enabled"
-    private const val KEY_ALWAYS_ON = "always_on"
-
-    /** Always-on: wait this long after a session ended before connecting again. */
-    const val RECONNECT_DELAY_MS = 5_000L
 
     /** Wait this long on a fresh Wi-Fi before connecting (Wi-Fi often flaps while joining). */
     const val CONNECT_DELAY_MS = 3_000L
@@ -36,33 +32,18 @@ object WifiAuto {
     /** While on Wi-Fi and the session ended in an error, try again this often. */
     const val RETRY_MS = 60_000L
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun isEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
-    /** "VPN only on Wi-Fi". */
-    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
-
-    /** "Always-on VPN": keep the tunnel up on any network. */
-    fun isAlwaysOn(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ALWAYS_ON, false)
-
-    /** The two switches contradict each other, so turning one on turns the other off. */
     fun setEnabled(ctx: Context, on: Boolean) {
-        val e = prefs(ctx).edit().putBoolean(KEY_ENABLED, on)
-        if (on) e.putBoolean(KEY_ALWAYS_ON, false)
-        e.apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, on).apply()
         sync(ctx)
     }
 
-    fun setAlwaysOn(ctx: Context, on: Boolean) {
-        val e = prefs(ctx).edit().putBoolean(KEY_ALWAYS_ON, on)
-        if (on) e.putBoolean(KEY_ENABLED, false)
-        e.apply()
-        sync(ctx)
-    }
-
-    /** Starts or stops the watcher to match the switches. Call from a foreground context or boot. */
+    /** Starts or stops the watcher to match the switch. Call from a foreground context or boot. */
     fun sync(ctx: Context) {
         val i = Intent(ctx, WifiAutoService::class.java)
-        if (isEnabled(ctx) || isAlwaysOn(ctx)) {
+        if (isEnabled(ctx)) {
             try {
                 ContextCompat.startForegroundService(ctx, i)
             } catch (_: Exception) {

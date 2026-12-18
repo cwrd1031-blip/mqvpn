@@ -24,7 +24,13 @@ class MyVpnService : MqvpnVpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -134,6 +140,19 @@ class MyVpnService : MqvpnVpnService() {
     }
 
     companion object {
+        @Volatile private var instance: MyVpnService? = null
+
+        /**
+         * Local modification: whether Android's own Always-on VPN is set to this app. Android
+         * only tells the running VPN service (VpnService.isAlwaysOn, API 29+; the approach
+         * WireGuard and OpenVPN for Android use). With the setting on, the system keeps the
+         * service running, so "no service" reads as off. Null = cannot tell (Android 9 or older).
+         */
+        fun systemAlwaysOn(): Boolean? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            return instance?.isAlwaysOn ?: false
+        }
+
         private const val TAG = "MqvpnService"
         private const val CHANNEL_ID = "mqvpn_vpn"
         private const val NOTIFICATION_ID = 1
