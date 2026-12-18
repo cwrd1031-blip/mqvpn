@@ -8,11 +8,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
 import com.mqvpn.app.R
+import com.mqvpn.app.wifi.WifiAuto
 import com.mqvpn.sdk.core.MqvpnVpnService
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
@@ -29,6 +31,14 @@ class MyVpnService : MqvpnVpnService() {
         val config = resolveConfig(intent) ?: run {
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        // Local modification: Android's own Always-on VPN and "VPN only on Wi-Fi" contradict
+        // each other (the system reconnects whatever the watcher disconnects), so the system
+        // setting wins and the Wi-Fi-only switch turns itself off.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isAlwaysOn && WifiAuto.isEnabled(this)) {
+            Log.i(TAG, "System Always-on VPN is on: turning VPN only on Wi-Fi off")
+            WifiAuto.setEnabled(this, false)
         }
 
         startForeground(

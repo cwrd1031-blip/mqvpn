@@ -37,6 +37,9 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
     var batteryOk by remember { mutableStateOf(WifiAuto.ignoresBatteryOptimizations(ctx)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         batteryOk = WifiAuto.ignoresBatteryOptimizations(ctx)
+        // The VPN service may have switched Wi-Fi only off (system Always-on VPN detected).
+        always = WifiAuto.isAlwaysOn(ctx)
+        on = WifiAuto.isEnabled(ctx)
     }
     fun askBattery() {
         if (!WifiAuto.ignoresBatteryOptimizations(ctx)) {
@@ -65,7 +68,7 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                     Text(
                         "Most reliable: Android's own Always-on VPN (tap the gear next to mqvpn Wi-Fi). " +
                             "Android then keeps the VPN up itself and can block traffic without it. " +
-                            "Do not combine it with VPN only on Wi-Fi.",
+                            "Turning it on switches VPN only on Wi-Fi off.",
                         color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,
                     )
                     TextButton({
