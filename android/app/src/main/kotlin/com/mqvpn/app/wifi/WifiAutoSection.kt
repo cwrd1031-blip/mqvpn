@@ -19,40 +19,53 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.mqvpn.app.ui.components.Hairline
 import com.mqvpn.app.ui.components.SectionLabel
 import com.mqvpn.app.ui.components.ToggleRow
 import com.mqvpn.app.ui.theme.LocalMqColors
 
-/** Settings card for "VPN only on Wi-Fi". Always editable, also while connected. */
+/** Settings card for "Always-on VPN" and "VPN only on Wi-Fi". Always editable, also while connected. */
 @Composable
 fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
     val ctx = LocalContext.current
     val c = LocalMqColors.current
+    var always by remember { mutableStateOf(WifiAuto.isAlwaysOn(ctx)) }
     var on by remember { mutableStateOf(WifiAuto.isEnabled(ctx)) }
     var batteryOk by remember { mutableStateOf(WifiAuto.ignoresBatteryOptimizations(ctx)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         batteryOk = WifiAuto.ignoresBatteryOptimizations(ctx)
     }
+    fun askBattery() {
+        if (!WifiAuto.ignoresBatteryOptimizations(ctx)) {
+            runCatching { ctx.startActivity(WifiAuto.batteryOptimizationIntent(ctx)) }
+        }
+    }
+    val warn = (always || on) && !batteryOk
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        SectionLabel("Wi-Fi")
+        SectionLabel("Auto-connect")
         card {
             Column {
                 ToggleRow(
+                    "Always-on VPN",
+                    "Keep the VPN connected on any network: connects after a restart and again after " +
+                        "any disconnect. Turn this off to disconnect.",
+                    always, enabled = true, last = false,
+                ) { v ->
+                    WifiAuto.setAlwaysOn(ctx, v)
+                    always = v
+                    if (v) { on = false; askBattery() }
+                }
+                ToggleRow(
                     "VPN only on Wi-Fi",
                     "Connect by itself when the phone joins Wi-Fi. With no Wi-Fi the VPN is turned off after 30 s, also if started by hand. " +
-                        "Turn Always-on VPN off in Android settings.",
-                    on, enabled = true, last = on && batteryOk,
+                        "Keep Android's own Always-on VPN setting off.",
+                    on, enabled = true, last = !warn,
                 ) { v ->
                     WifiAuto.setEnabled(ctx, v)
                     on = v
-                    if (v && !WifiAuto.ignoresBatteryOptimizations(ctx)) {
-                        runCatching { ctx.startActivity(WifiAuto.batteryOptimizationIntent(ctx)) }
-                    }
+                    if (v) { always = false; askBattery() }
                 }
-                if (on && !batteryOk) {
-                    Hairline()
+                if (warn) {
                     Column(Modifier.padding(vertical = 8.dp)) {
                         Text(
                             "Battery optimization is on, so Android may block connecting while the screen is off.",
