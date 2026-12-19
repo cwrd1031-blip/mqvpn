@@ -26,10 +26,11 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install NDK
+      - name: Install pinned NDK and CMake
+        # Same as upstream release.yml: the pinned versions, installed with retries.
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" > /dev/null
-          test -d "$ANDROID_HOME/ndk/${NDK_VERSION}"
+          CMAKE_PIN=$(sed -n 's/^[[:space:]]*version = "\(.*\)"$/\1/p' android/sdk-native/build.gradle.kts)
+          scripts/ci_install_android_sdk.sh "ndk;${NDK_VERSION}" "cmake;${CMAKE_PIN}"
 
       - name: Native build (arm64-v8a)
         run: |
