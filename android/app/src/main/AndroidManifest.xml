@@ -38,6 +38,21 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.Mqvpn" />
 
+        <!-- Quick Settings tile to turn the VPN on/off (local modification) -->
+        <service
+            android:name=".service.VpnTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_vpn"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <!-- Wi-Fi-only auto-connect (local modification) -->
         <service
             android:name=".wifi.WifiAutoService"

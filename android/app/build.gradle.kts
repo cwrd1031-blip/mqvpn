@@ -32,8 +32,8 @@ android {
         applicationId = "org.mqvpn.app.wifi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 59
-        versionName = "0.24.0-wifi8"
+        versionCode = 60
+        versionName = "0.24.0-wifi9"
         // arm64-v8a only: must match sdk-native's abiFilters. Adding ABIs here
         // without updating sdk-native produces APKs that crash with
         // UnsatisfiedLinkError on those ABIs (no .so packaged).
