@@ -1187,8 +1187,10 @@ MQVPN_API int mqvpn_client_get_interest(const mqvpn_client_t *client,
 /* Set resolved server address (must be called before connect). It is also
  * the address the hybrid classifier keeps on the raw lane (TCP to it never
  * enters the TCP lane), and calling this again replaces it for both. An
- * addrlen shorter than a sockaddr_in or longer than a sockaddr_storage
- * returns MQVPN_ERR_INVALID_ARG and changes nothing. */
+ * addrlen shorter than a sockaddr_in or longer than a sockaddr_in6 (such
+ * as sizeof(struct sockaddr_storage)) returns MQVPN_ERR_INVALID_ARG and
+ * changes nothing: pass the address's own length, as getaddrinfo's
+ * ai_addrlen gives it. */
 MQVPN_API int mqvpn_client_set_server_addr(mqvpn_client_t *client,
                                            const struct sockaddr *addr,
                                            socklen_t addrlen);
@@ -1267,7 +1269,8 @@ MQVPN_API int mqvpn_server_egress_fd_budget(mqvpn_server_t *server);
  * datagram may wait for the caller's next mqvpn_server_tick() — feed, then
  * tick promptly. Unlike the client, it never returns MQVPN_ERR_AGAIN for
  * backpressure: the TUN is shared by every client, so a packet xquic cannot
- * take for its client right now is dropped and the TUN keeps being read. */
+ * take for its client right now waits in that client's queue, which drops
+ * from its largest flow when full, and the TUN keeps being read. */
 MQVPN_API int mqvpn_server_on_tun_packet(mqvpn_server_t *server, const uint8_t *pkt,
                                          size_t len);
 
