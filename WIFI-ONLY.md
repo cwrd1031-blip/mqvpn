@@ -8,7 +8,7 @@ tag `v0.24.0`) with two added features: **VPN only on Wi-Fi** and **Scan QR code
 - Settings → Auto-connect → "VPN only on Wi-Fi" (can be switched while connected).
 - When the phone joins any Wi-Fi: waits 3 s, then connects with the saved server settings.
 - With no Wi-Fi for 30 s the VPN is turned off, also a session started by hand on 4G (short Wi-Fi drops are still covered by 4G bonding).
-- A manual Disconnect is respected until Wi-Fi comes back. After a connection error it retries every 60 s while on Wi-Fi.
+- While on Wi-Fi, a VPN turned off by hand turns itself back on after 5 s (the Home screen says so in an orange note); to keep it off, switch "VPN only on Wi-Fi" off. After a connection error it retries every 60 s while on Wi-Fi.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.
 
 Phone setup (once):

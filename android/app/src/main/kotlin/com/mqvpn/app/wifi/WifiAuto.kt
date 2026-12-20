@@ -29,6 +29,9 @@ object WifiAuto {
      */
     const val DISCONNECT_DELAY_MS = 30_000L
 
+    /** While on Wi-Fi, a tunnel that was turned off by hand is turned back on after this long. */
+    const val RECONNECT_DELAY_MS = 5_000L
+
     /** While on Wi-Fi and the session ended in an error, try again this often. */
     const val RETRY_MS = 60_000L
 

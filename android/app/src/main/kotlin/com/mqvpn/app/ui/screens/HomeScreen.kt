@@ -245,6 +245,17 @@ fun HomeScreen(
                     }, color = c.t2, fontSize = 12.5.sp, lineHeight = 18.sp)
                 }
             }
+            // Wi-Fi-only build: on Wi-Fi the watcher turns a VPN that was turned off back on.
+            if (state is MqvpnState.Disconnected && com.mqvpn.app.wifi.WifiAuto.isEnabled(context)) {
+                MqCard(Modifier.padding(top = 10.dp), PaddingValues14) {
+                    Text(
+                        "VPN only on Wi-Fi is on: while the phone is on Wi-Fi the VPN turns itself back on " +
+                            "5 seconds after you turn it off. To keep it off, switch off VPN only on Wi-Fi " +
+                            "in Settings.",
+                        color = c.orange, fontSize = 12.5.sp, lineHeight = 18.sp,
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.weight(1f))

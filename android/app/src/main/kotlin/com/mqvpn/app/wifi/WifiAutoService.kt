@@ -42,7 +42,8 @@ import javax.inject.Inject
  * no Wi-Fi is left for [WifiAuto.DISCONNECT_DELAY_MS]. While the tunnel runs, mqvpn still
  * bonds Wi-Fi with 4G as configured; this only decides when the tunnel exists at all.
  *
- * A manual Disconnect is respected until the next time Wi-Fi comes back.
+ * While on Wi-Fi a tunnel turned off by hand is turned back on after
+ * [WifiAuto.RECONNECT_DELAY_MS]; switching "VPN only on Wi-Fi" off is how the user keeps it off.
  */
 @AndroidEntryPoint
 class WifiAutoService : Service() {
@@ -71,7 +72,12 @@ class WifiAutoService : Service() {
         )
         register()
         // Also catches a tunnel started by hand (or by the system) while there is no Wi-Fi.
-        scope.launch { manager.vpnState.collect { scheduleDisconnectIfNeeded() } }
+        scope.launch {
+            manager.vpnState.collect { state ->
+                scheduleDisconnectIfNeeded()
+                if (state is MqvpnState.Disconnected) scheduleReconnectIfNeeded()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -147,13 +153,23 @@ class WifiAutoService : Service() {
         }
     }
 
+    /** On Wi-Fi and the tunnel went off (turned off by hand): turn it back on shortly. */
+    private fun scheduleReconnectIfNeeded() {
+        if (wifi.isEmpty() || pending?.isActive == true) return
+        updateStatus("On Wi-Fi: VPN turns back on in ${WifiAuto.RECONNECT_DELAY_MS / 1000} s")
+        pending = scope.launch {
+            delay(WifiAuto.RECONNECT_DELAY_MS)
+            connectIfIdle(fromWifiChange = false)
+        }
+    }
+
     private fun startRetryLoop() {
         if (retry?.isActive == true) return
         retry = scope.launch {
             while (true) {
                 delay(WifiAuto.RETRY_MS)
                 if (wifi.isEmpty()) break
-                // Only after a failure; a manual Disconnect (state Disconnected) is left alone.
+                // After a failure; a manual Disconnect is handled by scheduleReconnectIfNeeded.
                 if (manager.vpnState.value is MqvpnState.Error) connectIfIdle(fromWifiChange = false)
             }
         }
