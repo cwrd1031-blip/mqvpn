@@ -1,0 +1,71 @@
+name: mqvpn-admin release
+
+# Builds mqvpn-admin (admin/) for Linux amd64 and arm64 and publishes the
+# release admin-v<admin/VERSION> with the binaries, SHA256SUMS and the
+# installer. install-mqvpn.sh downloads from that release, so its
+# ADMIN_VERSION must match admin/VERSION. An existing release is left alone:
+# bump admin/VERSION (and ADMIN_VERSION) for a new one.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wifi-only]
+    paths:
+      - 'admin/**'
+      - '.github/workflows/admin-release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: admin/go.mod
+          cache-dependency-path: admin/go.sum
+
+      - name: Check versions
+        run: |
+          VER=$(tr -d '[:space:]' < VERSION)
+          INST=$(sed -n 's/^ADMIN_VERSION="\${ADMIN_VERSION:-\([^}]*\)}"$/\1/p' install-mqvpn.sh)
+          [ "$VER" = "$INST" ] || { echo "::error::admin/VERSION ($VER) and ADMIN_VERSION in install-mqvpn.sh ($INST) differ"; exit 1; }
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+          bash -n install-mqvpn.sh
+
+      - name: Build
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VER" -o "dist/mqvpn-admin-linux-$arch" ./cmd/mqvpn-admin
+          done
+          cp install-mqvpn.sh dist/
+          (cd dist && sha256sum mqvpn-admin-linux-* install-mqvpn.sh > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="admin-v$VER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::$TAG already exists; bump admin/VERSION to publish a new one."
+            exit 0
+          fi
+          gh release create "$TAG" --target "${{ github.sha }}" \
+            --title "mqvpn-admin $VER" \
+            --notes "Web admin and device sign-in for an mqvpn server (branch wifi-only, admin/). Install: \`curl -fsSL https://github.com/${{ github.repository }}/releases/download/$TAG/install-mqvpn.sh -o install-mqvpn.sh && sudo bash install-mqvpn.sh\`" \
+            dist/mqvpn-admin-linux-amd64 dist/mqvpn-admin-linux-arm64 dist/install-mqvpn.sh dist/SHA256SUMS

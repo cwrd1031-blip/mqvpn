@@ -1,0 +1,124 @@
+# mqvpn-admin
+
+A small web service next to an mqvpn server (0.24+):
+
+- **Device sign-in** (`/`): people sign in with one shared account, type a device
+  name and get their own connection (link + QR code). The Android app (mqvpn Wi-Fi,
+  *Sign in*) uses the same thing through `POST /api/enroll`.
+- **Admin** (`/admin`): Status (devices online, paths, traffic share and loss per
+  path), Connections (add, disable, approve, new key, remove, show link/QR),
+  Log, Backups (download, restore) and Settings.
+
+One Go binary, no database. It edits the `User = NAME:KEY:IP` lines of
+`/etc/mqvpn/server.conf` (so changes survive a restart) and applies them at
+once through the server's control API (`[Control] Listen = 127.0.0.1:9090`).
+
+## Install
+
+On an Ubuntu or Debian server, as root:
+
+```sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.0/install-mqvpn.sh -o install-mqvpn.sh
+sudo bash install-mqvpn.sh
+```
+
+The installer asks a few questions (domain or IP, router/port forwarding, VPN
+port, web port, admin and shared account), shows a review, then installs
+mqvpn-server, mqvpn-admin and a systemd service. It continues at the failed
+step when run again. Every question also has an option (`--help`); without a
+terminal the defaults are taken.
+
+```sh
+sudo bash install-mqvpn.sh update        # newer mqvpn-admin, keeps everything
+sudo bash install-mqvpn.sh --from 5      # run again from step 5
+sudo bash install-mqvpn.sh --uninstall   # or --purge (also settings, backups, log)
+```
+
+The installer turns a global `[Auth] Key` of server.conf into the connection
+`master` (`mqvpn-admin adopt-key`): clients that use the old key keep working,
+and every connection has its own key, so disabling one really locks it out.
+
+## HTTPS
+
+`tls_mode`:
+
+- `auto` (default): Let's Encrypt through certmagic, also for a bare IP address
+  (short-lived IP certificates). Needs ports 80 or 443 reachable. A self-signed
+  certificate is served until the real one arrives.
+- `self`: self-signed certificate only.
+- `proxy`: plain HTTP on 127.0.0.1 behind a web server that does HTTPS;
+  `trust_proxy` takes the client address from `X-Forwarded-For`.
+
+## Behind nginx (e.g. under /vpn)
+
+Set `base_path` to `/vpn`, `tls_mode` to `proxy`, `listen` to `127.0.0.1:8088`, then:
+
+```nginx
+location /vpn/ {
+    proxy_pass http://127.0.0.1:8088;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+## Commands
+
+```
+mqvpn-admin serve     [-config FILE]           run the web service
+mqvpn-admin passwd    [-config FILE] [-enroll] set the admin (or shared account) password
+mqvpn-admin check     [-config FILE]           check config, server.conf and control API
+mqvpn-admin link      [-config FILE] NAME      print the link of a connection
+mqvpn-admin adopt-key [-config FILE]           move the global [Auth] Key to the connection "master"
+```
+
+## Config (`/etc/mqvpn-admin/config.json`)
+
+| Field | Meaning |
+|---|---|
+| `listen` | address of the web page, e.g. `:443` |
+| `host` | domain or IP put in links |
+| `vpn_port` | port put in links; 0 = the Listen port of server.conf |
+| `tls_mode` | `auto`, `self` or `proxy` |
+| `acme_email` | e-mail for Let's Encrypt (optional) |
+| `base_path` | URL path, `/` or e.g. `/vpn` |
+| `admin_vpn_only` | admin pages only from the VPN subnet (and 127.0.0.1) |
+| `trust_proxy` | trust `X-Forwarded-For` / `X-Forwarded-Proto` |
+| `server_conf`, `control_addr`, `data_dir` | paths of the mqvpn server and the data folder |
+| `admin_user`, `admin_hash` | admin account (bcrypt; set with `passwd`) |
+| `enroll_enabled`, `enroll_user`, `enroll_hash` | shared account for device sign-in |
+| `enroll_per_day` | most new devices per day, 0 = no limit |
+| `require_approval` | new devices wait until the admin approves them |
+
+Data folder: `state.json` (devices), `log-YYYY-MM-DD.jsonl` (audit log, 90
+days), `backups/` (last 20 versions of server.conf, config.json, state.json),
+`certmagic/` and the self-signed certificate.
+
+## Security
+
+- Passwords are bcrypt hashes; 5 failed logins from one address lock it for 15 minutes.
+- HTTPS only (except `proxy` mode on 127.0.0.1); HSTS; cookies `Secure`, `HttpOnly`, `SameSite`.
+- Every form has a CSRF token; strict Content-Security-Policy (no inline scripts).
+- Admin sessions end after 12 hours idle and when the admin password changes.
+- Files are written atomically with mode 0600; each change is backed up first.
+
+## API for the app
+
+`POST /api/enroll` with JSON `{"username", "password", "device_name", "device_id"}`
+(`device_id` 16-128 characters, stable per installation). Answers:
+
+- `{"ok":true,"status":"ready","name":"...","link":"mqvpn://..."}`
+- `{"ok":true,"status":"pending","name":"..."}`: ask again later (approval is on)
+- `{"ok":false,"error":"bad_login|locked|enroll_disabled|daily_limit|device_disabled|bad_request|server_error","message":"..."}`
+
+The same `device_id` always gets the same connection back.
+
+## Development
+
+```sh
+cd admin
+go test ./...
+go build ./cmd/mqvpn-admin
+```
+
+Fonts: Roboto and IBM Plex Mono (SIL OFL 1.1), Material Icons (Apache 2.0); licenses in `internal/web/static/fonts/`.

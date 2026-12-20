@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
   push:
     branches: [wifi-only]
+    # The web admin has its own workflow (admin-release.yml).
+    paths-ignore:
+      - 'admin/**'
+      - '.github/workflows/admin-release.yml'
 
 permissions:
   contents: write
