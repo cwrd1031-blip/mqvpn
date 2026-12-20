@@ -46,6 +46,7 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
     var on by remember { mutableStateOf(WifiAuto.isEnabled(ctx)) }
     var systemAlwaysOn by remember { mutableStateOf(MyVpnService.systemAlwaysOn()) }
     var batteryOk by remember { mutableStateOf(WifiAuto.ignoresBatteryOptimizations(ctx)) }
+    var warningHidden by remember { mutableStateOf(WifiAuto.isBatteryWarningHidden(ctx)) }
     fun refresh() {
         batteryOk = WifiAuto.ignoresBatteryOptimizations(ctx)
         systemAlwaysOn = MyVpnService.systemAlwaysOn()
@@ -97,7 +98,7 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                     Text("›", color = c.t2, fontSize = 18.sp)
                 }
                 Hairline()
-                val warn = on && !batteryOk
+                val warn = on && !batteryOk && !warningHidden
                 ToggleRow(
                     "VPN only on Wi-Fi",
                     "Connect by itself when the phone joins Wi-Fi. With no Wi-Fi the VPN is turned off after 30 s, also if started by hand.",
@@ -112,11 +113,19 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                 if (warn) {
                     Column(Modifier.padding(vertical = 8.dp)) {
                         Text(
-                            "Battery optimization is on, so Android may block connecting while the screen is off.",
+                            "Battery optimization looks on, so Android may block connecting while the screen is off. " +
+                                "Some phones (Xiaomi and others) use their own battery setting: if you already set " +
+                                "this app to no restrictions there, hide this warning.",
                             color = c.red, fontSize = 12.sp, lineHeight = 16.sp,
                         )
-                        TextButton({ runCatching { ctx.startActivity(WifiAuto.batteryOptimizationIntent(ctx)) } }) {
-                            Text("Allow (Battery: Unrestricted)", color = c.accent, fontSize = 12.sp)
+                        Row {
+                            TextButton({ runCatching { ctx.startActivity(WifiAuto.batteryOptimizationIntent(ctx)) } }) {
+                                Text("Allow (Battery: Unrestricted)", color = c.accent, fontSize = 12.sp)
+                            }
+                            TextButton({
+                                WifiAuto.hideBatteryWarning(ctx)
+                                warningHidden = true
+                            }) { Text("Hide", color = c.accent, fontSize = 12.sp) }
                         }
                     }
                 }

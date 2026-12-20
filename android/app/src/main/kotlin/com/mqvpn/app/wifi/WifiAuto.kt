@@ -54,6 +54,19 @@ object WifiAuto {
         }
     }
 
+    private const val KEY_HIDE_BATTERY_WARNING = "hide_battery_warning"
+
+    /**
+     * Some phones (Xiaomi, ...) have their own battery setting that Android's standard check
+     * does not see, so the user can hide the warning once they have allowed it there.
+     */
+    fun isBatteryWarningHidden(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_HIDE_BATTERY_WARNING, false)
+
+    fun hideBatteryWarning(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_HIDE_BATTERY_WARNING, true).apply()
+    }
+
     /**
      * Android only lets a background app start the VPN service if battery optimization is
      * off for it, so the watcher can connect when Wi-Fi appears with the screen off.
