@@ -573,8 +573,50 @@ func cleanLabel(label string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// foldGroups maps accented Latin letters (Vietnamese and common European
+// ones) to ASCII so that "Điện thoại Lan" becomes "dien-thoai-lan".
+var foldGroups = []struct{ to, from string }{
+	{"a", "àáảãạăằắẳẵặâầấẩẫậäåāą"},
+	{"e", "èéẻẽẹêềếểễệëēęě"},
+	{"i", "ìíỉĩịïīį"},
+	{"o", "òóỏõọôồốổỗộơờớởỡợöøō"},
+	{"u", "ùúủũụưừứửữựüūůű"},
+	{"y", "ỳýỷỹỵÿ"},
+	{"d", "đď"},
+	{"c", "çćč"},
+	{"n", "ñńň"},
+	{"s", "śšş"},
+	{"z", "źżž"},
+	{"r", "ř"},
+	{"t", "ť"},
+	{"l", "ł"},
+	{"ss", "ß"},
+}
+
+var foldMap = func() map[rune]string {
+	m := map[rune]string{}
+	for _, g := range foldGroups {
+		for _, r := range g.from {
+			m[r] = g.to
+		}
+	}
+	return m
+}()
+
+func foldASCII(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if t, ok := foldMap[r]; ok {
+			b.WriteString(t)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func slug(label string) string {
-	s := slugRe.ReplaceAllString(strings.ToLower(label), "-")
+	s := slugRe.ReplaceAllString(foldASCII(strings.ToLower(label)), "-")
 	s = strings.Trim(s, "-")
 	if len(s) > 40 {
 		s = strings.Trim(s[:40], "-")

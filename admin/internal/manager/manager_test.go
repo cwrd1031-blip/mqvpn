@@ -260,3 +260,17 @@ func TestCleanLabel(t *testing.T) {
 		t.Fatalf("cleanLabel controls: %q", got)
 	}
 }
+
+func TestSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"Điện thoại Lan": "dien-thoai-lan",
+		"iPhone 15 Pro":  "iphone-15-pro",
+		"   ":            "device",
+		"手机":             "device",
+		"Ống-Nước ĐẸP":   "ong-nuoc-dep",
+	} {
+		if got := slug(in); got != want {
+			t.Errorf("slug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

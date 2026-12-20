@@ -94,7 +94,7 @@
 </tbody>
 </table>
 </div>
-<div class="muted">{{len .Data.Conns}} connections · {{.Data.FreeIPs}} free VPN addresses · {{.Data.EnrolledToday}} devices signed in today{{if .Data.PerDay}} (limit {{.Data.PerDay}}){{end}}</div>
+<div class="muted">{{len .Data.Conns}} connections · {{.Data.FreeIPs}} free VPN addresses · new devices today: {{.Data.EnrolledToday}}{{if .Data.PerDay}} (limit {{.Data.PerDay}}){{end}}</div>
 {{template "admin_bottom" .}}{{end}}
 
 {{define "link"}}{{template "admin_top" .}}
