@@ -82,7 +82,7 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("Always-on VPN", color = c.text, fontSize = 13.sp)
                         Text(
-                            "Set in Android's VPN settings: tap here, then the gear next to mqvpn Wi-Fi. " +
+                            "Set in Android's VPN settings: tap here, then tap mqvpn Wi-Fi (or the gear next to it). " +
                                 "Android then keeps the VPN connected by itself. " +
                                 "While it is on, VPN only on Wi-Fi is switched off.",
                             color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,

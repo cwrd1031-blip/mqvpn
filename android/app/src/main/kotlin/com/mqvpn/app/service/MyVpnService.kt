@@ -14,11 +14,18 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.getSystemService
 import com.mqvpn.app.R
+import com.mqvpn.app.data.SettingsRepository
 import com.mqvpn.app.wifi.WifiAuto
 import com.mqvpn.sdk.core.MqvpnVpnService
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.TunnelInfo
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 
 class MyVpnService : MqvpnVpnService() {
 
@@ -34,7 +41,7 @@ class MyVpnService : MqvpnVpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val config = resolveConfig(intent) ?: run {
+        val config = resolveConfig(intent) ?: alwaysOnConfig() ?: run {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -55,6 +62,39 @@ class MyVpnService : MqvpnVpnService() {
 
         startTunnel(config)
         return START_STICKY
+    }
+
+    /**
+     * Local modification: Android's Always-on VPN starts this service by itself, with no
+     * config in the intent. Like OpenVPN for Android (default profile) and WireGuard (restore
+     * the saved tunnel), connect with the server saved in the app's settings. Null when this
+     * is not an always-on start or no usable server is saved.
+     */
+    private fun alwaysOnConfig(): MqvpnConfig? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isAlwaysOn) return null
+        return try {
+            val repo = EntryPointAccessors
+                .fromApplication(applicationContext, SettingsEntryPoint::class.java)
+                .settingsRepository()
+            // One small DataStore read, usually already in memory.
+            val settings = runBlocking { repo.settings.first() }
+            if (settings.serverAddress.isBlank() || !settings.isValid()) {
+                Log.w(TAG, "Always-on start but no usable server is saved")
+                null
+            } else {
+                Log.i(TAG, "Always-on start: connecting with the saved server")
+                settings.toMqvpnConfig()
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Always-on start failed to read settings", t)
+            null
+        }
+    }
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface SettingsEntryPoint {
+        fun settingsRepository(): SettingsRepository
     }
 
     override fun onCreateTun(info: TunnelInfo, config: MqvpnConfig): ParcelFileDescriptor {
