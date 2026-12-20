@@ -1,0 +1,195 @@
+{{define "enroll"}}{{template "single_top" .}}
+{{if .Data.Disabled}}
+<p>Device sign-in is turned off. Ask the administrator for a connection link.</p>
+{{else}}
+<form method="post" action="{{.Base}}/" class="stack" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="field"><label for="u">Username</label><input id="u" type="text" name="username" required autocomplete="username" value="{{.Data.Username}}"></div>
+  <div class="field"><label for="p">Password</label><input id="p" type="password" name="password" required autocomplete="current-password"></div>
+  <div class="field"><label for="d">Device name</label><input id="d" type="text" name="device" required maxlength="60" placeholder="e.g. Manh's phone" value="{{.Data.Device}}">
+    <div class="help">Shown to the administrator. Signing in again on this device gives you the same connection.</div></div>
+  <button class="btn" type="submit">Get my connection</button>
+</form>
+{{end}}
+<div class="footer-note">Uses the mqvpn app. On Android you can also sign in inside the app.</div>
+{{template "single_bottom" .}}{{end}}
+
+{{define "enroll_result"}}{{template "single_top" .}}
+<div class="stack text-center">
+  <p>Your connection <strong class="mono">{{.Data.Name}}</strong> is ready.</p>
+  <a class="btn" href="{{.Data.Link}}"><span class="icon">open_in_new</span>Open in mqvpn</a>
+  <div class="qr"><img src="{{.Data.QR}}" alt="QR code of the connection link"></div>
+  <p class="muted">Or scan this QR code in the mqvpn app (Scan QR code).</p>
+</div>
+<div class="linkbox"><input id="lnk" type="text" readonly value="{{.Data.Link}}"><button class="btn small secondary" type="button" data-copy="lnk">Copy</button></div>
+<p class="muted">The link contains your key: keep it private.</p>
+{{template "single_bottom" .}}{{end}}
+
+{{define "enroll_pending"}}{{template "single_top" .}}
+<div data-autorefresh="10" class="stack">
+  <p><span class="chip"><span class="dot warn"></span>Waiting for approval</span></p>
+  <p>Your device <strong class="mono">{{.Data.Name}}</strong> is waiting for the administrator to approve it.</p>
+  <p class="muted">Sign in again on this device after it is approved to get your connection.</p>
+  <a class="btn secondary" href="{{.Base}}/">Back</a>
+</div>
+{{template "single_bottom" .}}{{end}}
+
+{{define "login"}}{{template "single_top" .}}
+<form method="post" action="{{.Base}}/admin/login" class="stack">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <div class="field"><label for="u">Username</label><input id="u" type="text" name="username" required autocomplete="username" autofocus></div>
+  <div class="field"><label for="p">Password</label><input id="p" type="password" name="password" required autocomplete="current-password"></div>
+  <button class="btn" type="submit">Sign in</button>
+</form>
+{{template "single_bottom" .}}{{end}}
+
+{{define "status"}}{{template "admin_top" .}}
+<h1>Status</h1>
+<div id="status-root" data-api="{{.Base}}/admin/api/status"><div class="muted">Loading…</div></div>
+{{template "admin_bottom" .}}{{end}}
+
+{{define "connections"}}{{template "admin_top" .}}
+<h1>Connections</h1>
+<div class="card">
+  <h2>Add a connection</h2>
+  <form method="post" action="{{.Base}}/admin/connections/add" class="inline-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="field"><label for="n">Name</label><input id="n" type="text" name="name" required pattern="[A-Za-z0-9._\-]{1,63}" placeholder="e.g. laptop-manh"></div>
+    <button class="btn" type="submit"><span class="icon">add</span>Add</button>
+  </form>
+  <div class="help muted" style="margin-top:8px">Letters, digits, dot, dash and underscore. A key and the next free VPN address are created for it.</div>
+</div>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Name</th><th>Status</th><th>VPN IP</th><th>Device</th><th>Added</th><th>Last online</th><th></th></tr></thead>
+<tbody>
+{{range .Data.Conns}}
+<tr>
+  <td class="mono">{{.Name}}</td>
+  <td>{{if eq .Status "pending"}}<span class="chip"><span class="dot warn"></span>Pending</span>
+      {{else if eq .Status "disabled"}}<span class="chip"><span class="dot"></span>Disabled</span>
+      {{else if .Online}}<span class="chip"><span class="dot ok"></span>Online</span>
+      {{else}}<span class="chip"><span class="dot bad"></span>Offline</span>{{end}}</td>
+  <td class="mono">{{.IP}}</td>
+  <td>{{if .Label}}{{.Label}}{{end}}<span class="muted">{{if eq .Source "enroll"}} (self sign-in){{else if eq .Source "config"}} (from server.conf){{end}}</span></td>
+  <td>{{fmtDate .Created}}</td>
+  <td>{{if .Online}}now{{else}}{{fmtDate .LastSeen}}{{end}}</td>
+  <td><div class="actions">
+    {{if eq .Status "active"}}<a class="btn icon-only" title="Show link and QR" href="{{$.Base}}/admin/connections/link?name={{.Name}}"><span class="icon">qr_code_2</span></a>{{end}}
+    {{if eq .Status "pending"}}
+      <form method="post" action="{{$.Base}}/admin/connections/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="action" value="approve"><button class="btn small" type="submit">Approve</button></form>
+    {{else if eq .Status "disabled"}}
+      <form method="post" action="{{$.Base}}/admin/connections/action"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="action" value="enable"><button class="btn icon-only" title="Enable" type="submit"><span class="icon">play_circle</span></button></form>
+    {{else}}
+      <form method="post" action="{{$.Base}}/admin/connections/action" data-confirm="Disable {{.Name}}? The device is disconnected until you enable it again."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="action" value="disable"><button class="btn icon-only" title="Disable" type="submit"><span class="icon">pause_circle</span></button></form>
+    {{end}}
+    {{if ne .Status "pending"}}<form method="post" action="{{$.Base}}/admin/connections/action" data-confirm="Make a new key for {{.Name}}? The old link stops working and the device must import the new link."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="action" value="newkey"><button class="btn icon-only" title="New key" type="submit"><span class="icon">key</span></button></form>{{end}}
+    <form method="post" action="{{$.Base}}/admin/connections/action" data-confirm="Remove {{.Name}} for good?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="action" value="remove"><button class="btn icon-only" title="{{if eq .Status "pending"}}Reject{{else}}Remove{{end}}" type="submit"><span class="icon">delete</span></button></form>
+  </div></td>
+</tr>
+{{else}}
+<tr><td colspan="7" class="muted">No connections yet.</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+<div class="muted">{{len .Data.Conns}} connections · {{.Data.FreeIPs}} free VPN addresses · {{.Data.EnrolledToday}} devices signed in today{{if .Data.PerDay}} (limit {{.Data.PerDay}}){{end}}</div>
+{{template "admin_bottom" .}}{{end}}
+
+{{define "link"}}{{template "admin_top" .}}
+<h1>Connection {{.Data.Name}}</h1>
+<div class="card">
+  <div class="linkbox"><input id="lnk" type="text" readonly value="{{.Data.Link}}"><button class="btn secondary" type="button" data-copy="lnk">Copy</button></div>
+  <div class="qr"><img src="{{.Data.QR}}" alt="QR code of the connection link"></div>
+  <p class="muted">Scan with the mqvpn app (Scan QR code) or open the link on the device. The link contains the key: treat it like a password.</p>
+  <a class="btn text" href="{{.Base}}/admin/connections">← Back to connections</a>
+</div>
+{{template "admin_bottom" .}}{{end}}
+
+{{define "log"}}{{template "admin_top" .}}
+<h1>Log</h1>
+<form method="get" action="{{.Base}}/admin/log" class="inline-form" style="margin-bottom:16px">
+  <div class="field"><label for="q">Filter by connection or action</label><input id="q" type="text" name="q" value="{{.Data.Q}}"></div>
+  <button class="btn secondary" type="submit"><span class="icon">search</span>Filter</button>
+</form>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Time (UTC)</th><th>Action</th><th>Connection</th><th>By</th><th>From</th><th>Detail</th></tr></thead>
+<tbody>
+{{range .Data.Events}}
+<tr><td class="mono">{{fmtTime .Time}}</td><td>{{.Action}}</td><td class="mono">{{.Target}}</td><td>{{.Actor}}</td><td class="mono">{{.IP}}</td><td class="wrap">{{.Detail}}</td></tr>
+{{else}}
+<tr><td colspan="6" class="muted">Nothing logged yet.</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+<div class="muted">Newest first, up to 500 lines. Kept for 90 days.</div>
+{{template "admin_bottom" .}}{{end}}
+
+{{define "backups"}}{{template "admin_top" .}}
+<h1>Backups</h1>
+<p class="secondary">A backup of server.conf and of mqvpn-admin's own files is made before every change. The newest 20 are kept.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Time (UTC)</th><th>Made before</th><th>Files</th><th></th></tr></thead>
+<tbody>
+{{range .Data.List}}
+<tr><td class="mono">{{fmtTime .Time}}</td><td>{{.Reason}}</td><td class="muted">{{join .Files ", "}}</td>
+<td><div class="actions">
+  <a class="btn icon-only" title="Download" href="{{$.Base}}/admin/backups/download?id={{.ID}}"><span class="icon">download</span></a>
+  <form method="post" action="{{$.Base}}/admin/backups/restore" data-confirm="Restore the backup from {{fmtTime .Time}}? Connections change back to that state and the running server is updated."><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="btn small secondary" type="submit"><span class="icon">restore</span>Restore</button></form>
+</div></td></tr>
+{{else}}
+<tr><td colspan="4" class="muted">No backups yet.</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{template "admin_bottom" .}}{{end}}
+
+{{define "settings"}}{{template "admin_top" .}}
+<h1>Settings</h1>
+<form method="post" action="{{.Base}}/admin/settings" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <h2>Server address</h2>
+  <div class="row">
+    <div class="field"><label for="host">Public IP address or domain name</label><input id="host" type="text" name="host" value="{{.Data.Host}}" required>
+      <div class="help">Put in every connection link and QR code. Changing it does not break links already imported while the old address still reaches this server.</div></div>
+    <div class="field"><label for="vpnport">VPN port (UDP) in links</label><input id="vpnport" type="number" min="1" max="65535" name="vpn_port" value="{{.Data.VPNPort}}">
+      <div class="help">The server listens on {{.Data.ListenPort}}/udp. Change this only when a router forwards another public port to it.</div></div>
+  </div>
+  <h2>Device sign-in</h2>
+  <label class="toggle"><input type="checkbox" name="enroll_enabled" value="1" {{if .Data.EnrollEnabled}}checked{{end}}><span class="track"></span>Let devices sign in with the shared account</label>
+  <label class="toggle"><input type="checkbox" name="require_approval" value="1" {{if .Data.RequireApproval}}checked{{end}}><span class="track"></span>New devices wait for my approval</label>
+  <div class="row">
+    <div class="field"><label for="eu">Shared account username</label><input id="eu" type="text" name="enroll_user" value="{{.Data.EnrollUser}}" required></div>
+    <div class="field"><label for="pd">New devices per day (0 = no limit)</label><input id="pd" type="number" min="0" max="1000" name="enroll_per_day" value="{{.Data.PerDay}}"></div>
+  </div>
+  <h2>Admin pages</h2>
+  <label class="toggle"><input type="checkbox" name="admin_vpn_only" value="1" {{if .Data.AdminVPNOnly}}checked{{end}}><span class="track"></span>Open the admin pages only from inside the VPN ({{.Data.Subnet}})</label>
+  <div class="help muted" style="margin:-8px 0 16px">Turn this on only from a device that is connected to the VPN, or you lock yourself out (fix: edit admin_vpn_only in /etc/mqvpn-admin/config.json over SSH).</div>
+  <button class="btn" type="submit">Save</button>
+</form>
+<div class="row">
+<form method="post" action="{{.Base}}/admin/settings/password" class="card" style="flex:1 1 320px">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="which" value="admin">
+  <h2>Admin password</h2>
+  <div class="field"><label for="cur">Current admin password</label><input id="cur" type="password" name="current" required autocomplete="current-password"></div>
+  <div class="field"><label for="np">New password (at least 10 characters)</label><input id="np" type="password" name="new" minlength="10" required autocomplete="new-password"></div>
+  <div class="field"><label for="np2">New password again</label><input id="np2" type="password" name="new2" minlength="10" required autocomplete="new-password"></div>
+  <button class="btn" type="submit">Change admin password</button>
+</form>
+<form method="post" action="{{.Base}}/admin/settings/password" class="card" style="flex:1 1 320px">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="which" value="enroll">
+  <h2>Shared account password</h2>
+  <div class="field"><label for="cur2">Current admin password</label><input id="cur2" type="password" name="current" required autocomplete="current-password"></div>
+  <div class="field"><label for="ep">New shared password (at least 8 characters)</label><input id="ep" type="password" name="new" minlength="8" required autocomplete="new-password"></div>
+  <div class="field"><label for="ep2">New shared password again</label><input id="ep2" type="password" name="new2" minlength="8" required autocomplete="new-password"></div>
+  <button class="btn" type="submit">Change shared password</button>
+  <div class="help muted" style="margin-top:8px">Devices already signed in keep working.</div>
+</form>
+</div>
+<div class="card"><h2>About</h2>
+<p class="secondary">mqvpn-admin {{.Data.Version}} · server.conf: <span class="mono">{{.Data.ConfPath}}</span> · HTTPS: {{.Data.TLSMode}}{{if .Data.BasePath}} · base path <span class="mono">{{.Data.BasePath}}</span>{{end}}</p></div>
+{{template "admin_bottom" .}}{{end}}

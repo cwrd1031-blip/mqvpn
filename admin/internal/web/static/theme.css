@@ -1,0 +1,58 @@
+/* mqvpn-admin theme. Every colour, font and size of the pages is here, so
+   matching another look means editing this file only. Values follow the
+   Strix 2 web UI (/mon: SMUI dark + IBM Carbon g90). */
+
+@font-face { font-family: "Roboto"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("fonts/roboto-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Roboto"; font-weight: 500; font-style: normal; font-display: swap;
+  src: url("fonts/roboto-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Material Icons Outlined"; font-weight: 400; font-style: normal; font-display: block;
+  src: url("fonts/material-icons-outlined.woff2") format("woff2"); }
+
+:root {
+  /* surfaces */
+  --bg: #393939;
+  --surface: #212125;
+  --input-filled: #2a2a2e;
+  --layer: #525252;
+  --layer-hover: #474747;
+  --layer-selected: #616161;
+  --border: rgba(255, 255, 255, .12);
+  --row-hover: rgba(255, 255, 255, .04);
+
+  /* accents */
+  --primary: #88ccff;
+  --on-primary: #000;
+  --primary-strong: #44afff;
+  --toggle-on: #2196F3;
+  --secondary: #5d5d78;
+  --error: #d32f2f;
+  --danger: #da1e28;
+
+  /* text */
+  --text: #f4f4f4;
+  --text-strong: #fff;
+  --text-2: #c6c6c6;
+  --text-3: #a8a8a8;
+  --muted: #8d8d8d;
+
+  /* status */
+  --ok: #42be65;
+  --warn: #f1c21b;
+  --bad: #ff8389;
+
+  /* type */
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-ui: "Roboto", var(--font-body);
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-size: 14px;
+
+  /* shape */
+  --radius: 4px;
+  --appbar-h: 56px;
+  --drawer-w: 256px;
+  --row-h: 52px;
+  --input-h: 2.5rem;
+}

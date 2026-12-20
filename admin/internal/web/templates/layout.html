@@ -1,0 +1,61 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}} · mqvpn</title>
+<link rel="stylesheet" href="{{.Base}}/static/theme.css">
+<link rel="stylesheet" href="{{.Base}}/static/app.css">
+</head>
+{{end}}
+
+{{define "flash"}}{{if .Flash}}<div class="flash {{.FlashKind}}">{{.Flash}}</div>{{end}}{{end}}
+
+{{define "admin_top"}}{{template "head" .}}
+<body>
+<header class="appbar">
+  <button type="button" class="menu-toggle" aria-label="Menu"><span class="icon">menu</span></button>
+  <span class="icon">vpn_lock</span>
+  <span class="title">mqvpn admin</span>
+  <span class="spacer"></span>
+  <form method="post" action="{{.Base}}/admin/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" title="Log out"><span class="icon">logout</span><span>{{.User}}</span></button>
+  </form>
+</header>
+<nav class="drawer">
+  <a href="{{.Base}}/admin/status" class="{{if eq .Nav "status"}}active{{end}}"><span class="icon">monitor_heart</span>Status</a>
+  <a href="{{.Base}}/admin/connections" class="{{if eq .Nav "connections"}}active{{end}}"><span class="icon">devices</span>Connections{{if .PendingCount}} ({{.PendingCount}}){{end}}</a>
+  <a href="{{.Base}}/admin/log" class="{{if eq .Nav "log"}}active{{end}}"><span class="icon">history</span>Log</a>
+  <a href="{{.Base}}/admin/backups" class="{{if eq .Nav "backups"}}active{{end}}"><span class="icon">backup</span>Backups</a>
+  <a href="{{.Base}}/admin/settings" class="{{if eq .Nav "settings"}}active{{end}}"><span class="icon">settings</span>Settings</a>
+</nav>
+<main class="main">
+{{template "flash" .}}
+{{end}}
+
+{{define "admin_bottom"}}
+</main>
+<script src="{{.Base}}/static/app.js"></script>
+</body>
+</html>
+{{end}}
+
+{{define "single_top"}}{{template "head" .}}
+<body>
+<div class="center">
+<div class="panel">
+<div class="head"><span class="icon">{{if .Icon}}{{.Icon}}{{else}}vpn_lock{{end}}</span>{{.Title}}</div>
+<div class="body">
+{{template "flash" .}}
+{{end}}
+
+{{define "single_bottom"}}
+</div>
+</div>
+</div>
+<script src="{{.Base}}/static/app.js"></script>
+</body>
+</html>
+{{end}}
