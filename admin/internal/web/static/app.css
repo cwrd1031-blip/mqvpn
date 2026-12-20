@@ -121,3 +121,9 @@ input:focus, select:focus { outline: 2px solid var(--text-strong); outline-offse
 .panel .stack > * + * { margin-top: 12px; }
 .text-center { text-align: center; }
 .footer-note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 16px; }
+.small { font-size: 12px; }
+td .small { margin-top: 2px; }
+tr.detail td { white-space: normal; }
+tr.detail td td { white-space: nowrap; }
+td.share .bar { display: inline-block; vertical-align: middle; width: 100px; margin-left: 10px; }
+@media (max-width: 1400px) { th, td { padding: 0 10px; } }

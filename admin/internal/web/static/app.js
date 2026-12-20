@@ -78,7 +78,7 @@
     var wrap = el("div");
     var tbl = el("table");
     var head = el("tr");
-    ["Path", "State", "Traffic share", "", "Rate (1 min)", "Loss", "Loss (1 min)", "RTT", "Min RTT"].forEach(function (h) { head.appendChild(el("th", null, h)); });
+    ["Path", "State", "Traffic share", "Rate (1 min)", "Loss (all / 1 min)", "RTT (min)"].forEach(function (h) { head.appendChild(el("th", null, h)); });
     var thead = el("thead"); thead.appendChild(head); tbl.appendChild(thead);
     var tb = el("tbody");
     (c.paths || []).forEach(function (p, i) {
@@ -87,13 +87,13 @@
       var st = el("td"); var ch = el("span", "chip");
       ch.appendChild(el("span", "dot " + (p.state === "active" ? "ok" : p.state === "validating" || p.state === "init" ? "warn" : "")));
       ch.appendChild(el("span", null, p.state)); st.appendChild(ch); tr.appendChild(st);
-      tr.appendChild(el("td", "num", pct(p.share)));
-      var bt = el("td"); var bar = el("div", "bar"); var fill = el("span"); fill.style.width = Math.min(100, p.share || 0) + "%"; bar.appendChild(fill); bt.appendChild(bar); tr.appendChild(bt);
+      var bt = el("td", "num share"); bt.appendChild(el("span", null, pct(p.share)));
+      var bar = el("div", "bar"); var fill = el("span"); fill.style.width = Math.min(100, p.share || 0) + "%"; bar.appendChild(fill); bt.appendChild(bar); tr.appendChild(bt);
       tr.appendChild(el("td", "num", rate(p.rate_bps)));
-      tr.appendChild(el("td", "num " + lossClass(p.loss), pct(p.loss)));
-      tr.appendChild(el("td", "num " + lossClass(p.loss_recent), pct(p.loss_recent)));
-      tr.appendChild(el("td", "num", p.srtt_ms + " ms"));
-      tr.appendChild(el("td", "num", p.min_rtt_ms + " ms"));
+      var lt = el("td", "num");
+      lt.appendChild(el("span", lossClass(p.loss), pct(p.loss))); lt.appendChild(document.createTextNode(" / "));
+      lt.appendChild(el("span", lossClass(p.loss_recent), pct(p.loss_recent))); tr.appendChild(lt);
+      tr.appendChild(el("td", "num", p.srtt_ms + " ms (" + p.min_rtt_ms + ")"));
       tb.appendChild(tr);
     });
     tbl.appendChild(tb);
@@ -123,29 +123,30 @@
     var wrap = el("div", "table-wrap");
     var tbl = el("table");
     var head = el("tr");
-    ["", "Device", "VPN IP", "Connected from", "Connected for", "Paths", "Down / Up (1 min)", "Sent / Received", "Loss", "Loss (1 min)"].forEach(function (h) { head.appendChild(el("th", null, h)); });
+    ["", "Device", "Connected from", "Connected for", "Paths", "Down / Up (1 min)", "Sent / Received", "Loss (all / 1 min)"].forEach(function (h) { head.appendChild(el("th", null, h)); });
     var thead = el("thead"); thead.appendChild(head); tbl.appendChild(thead);
     var tb = el("tbody");
     var clients = v.clients || [];
     if (!clients.length) {
-      var tr0 = el("tr"); var td0 = el("td", "muted", "No device is connected."); td0.colSpan = 10; tr0.appendChild(td0); tb.appendChild(tr0);
+      var tr0 = el("tr"); var td0 = el("td", "muted", "No device is connected."); td0.colSpan = 8; tr0.appendChild(td0); tb.appendChild(tr0);
     }
     clients.forEach(function (c) {
       var key = c.user + "|" + c.endpoint;
       var tr = el("tr");
       var tdb = el("td"); var b = el("button", "btn icon-only"); b.type = "button"; b.title = "Show paths";
       b.appendChild(icon(open[key] ? "expand_less" : "expand_more")); tdb.appendChild(b); tr.appendChild(tdb);
-      var name = el("td"); var ch = el("span", "chip"); ch.appendChild(el("span", "dot ok")); ch.appendChild(el("span", null, c.user)); name.appendChild(ch); tr.appendChild(name);
-      tr.appendChild(el("td", "mono", c.vpn_ip));
+      var name = el("td"); var ch = el("span", "chip"); ch.appendChild(el("span", "dot ok")); ch.appendChild(el("span", null, c.user)); name.appendChild(ch);
+      name.appendChild(el("div", "mono muted small", c.vpn_ip)); tr.appendChild(name);
       tr.appendChild(el("td", "mono", c.endpoint));
       tr.appendChild(el("td", null, dur(c.connected_sec)));
       tr.appendChild(el("td", "num", c.active_paths + " / " + (c.paths || []).length));
       tr.appendChild(el("td", "num", rate(c.rate_tx_bps) + " / " + rate(c.rate_rx_bps)));
       tr.appendChild(el("td", "num", bytes(c.bytes_tx) + " / " + bytes(c.bytes_rx)));
-      tr.appendChild(el("td", "num " + lossClass(c.loss), pct(c.loss)));
-      tr.appendChild(el("td", "num " + lossClass(c.loss_recent), pct(c.loss_recent)));
+      var lt = el("td", "num");
+      lt.appendChild(el("span", lossClass(c.loss), pct(c.loss))); lt.appendChild(document.createTextNode(" / "));
+      lt.appendChild(el("span", lossClass(c.loss_recent), pct(c.loss_recent))); tr.appendChild(lt);
       tb.appendChild(tr);
-      var dr = el("tr", "detail"); var dtd = el("td"); dtd.colSpan = 10; dtd.appendChild(pathTable(c)); dr.appendChild(dtd);
+      var dr = el("tr", "detail"); var dtd = el("td"); dtd.colSpan = 8; dtd.appendChild(pathTable(c)); dr.appendChild(dtd);
       dr.hidden = !open[key];
       tb.appendChild(dr);
       b.addEventListener("click", function () { open[key] = !open[key]; dr.hidden = !open[key]; b.firstChild.textContent = open[key] ? "expand_less" : "expand_more"; });
