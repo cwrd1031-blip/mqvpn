@@ -821,7 +821,7 @@ func (s *Server) doEnroll(r *http.Request, user, pw, device, deviceID string) (m
 			detail = "IP locked for 15 minutes"
 		}
 		s.Log.Add(auditlog.Event{Actor: "enroll", IP: ip, Action: "enroll_failed", Detail: detail})
-		return manager.EnrollResult{}, &enrollErr{"bad_login", http.StatusUnauthorized, "Wrong username or password."}
+		return manager.EnrollResult{}, &enrollErr{"bad_login", http.StatusForbidden, "Wrong username or password."}
 	}
 	s.enrollLim.ok(ip)
 	res, err := s.Mgr.Enroll(device, deviceID, perDay, approval)

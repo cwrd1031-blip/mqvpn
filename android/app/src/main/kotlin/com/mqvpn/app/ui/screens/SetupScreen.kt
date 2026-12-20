@@ -52,6 +52,7 @@ import com.mqvpn.app.data.ServerAddressField
 import com.mqvpn.app.ui.MqvpnViewModel
 import com.mqvpn.app.ui.PasteLinkButton
 import com.mqvpn.app.ui.ScanQrButton
+import com.mqvpn.app.ui.SignInButton
 import com.mqvpn.app.ui.SettingsViewModel
 import com.mqvpn.app.ui.components.UseOffSegmented
 import com.mqvpn.app.ui.theme.LocalMqColors
@@ -99,9 +100,10 @@ fun SetupScreen(vm: MqvpnViewModel, settingsVm: SettingsViewModel, onDone: () ->
                 1 -> {
                     Heading("Connect to your server")
                     Text(
-                        "Your server admin gives you these two values. On your own server, run mqvpn --genkey to create a key.",
+                        "Sign in with the account your server admin gave you, or use a connection link or QR code. On your own server, run mqvpn --genkey to create a key.",
                         color = c.t2, fontSize = 13.sp, lineHeight = 19.sp,
                     )
+                    SignInButton(settingsVm)
                     Row {
                         PasteLinkButton(settingsVm)
                         ScanQrButton(settingsVm)
