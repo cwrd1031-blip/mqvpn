@@ -22,19 +22,19 @@ const (
 // written back to the same file.
 type Config struct {
 	// Network
-	Listen     string `json:"listen"`      // web listen address, e.g. ":443" or "127.0.0.1:8088"
-	Host       string `json:"host"`        // public IP or domain used in links and for HTTPS
-	VPNPort    int    `json:"vpn_port"`    // public VPN port put in links (0 = from server.conf)
-	TLSMode    string `json:"tls_mode"`    // auto | self | proxy
-	ACMEEmail  string `json:"acme_email"`  // optional
-	BasePath   string `json:"base_path"`   // "/" or e.g. "/vpn"
-	AdminVPNOnly bool `json:"admin_vpn_only"` // admin pages only from the VPN subnet and loopback
-	TrustProxy bool   `json:"trust_proxy"` // take the client IP from X-Forwarded-For (proxy mode)
+	Listen       string `json:"listen"`         // web listen address, e.g. ":443" or "127.0.0.1:8088"
+	Host         string `json:"host"`           // public IP or domain used in links and for HTTPS
+	VPNPort      int    `json:"vpn_port"`       // public VPN port put in links (0 = from server.conf)
+	TLSMode      string `json:"tls_mode"`       // auto | self | proxy
+	ACMEEmail    string `json:"acme_email"`     // optional
+	BasePath     string `json:"base_path"`      // "/" or e.g. "/vpn"
+	AdminVPNOnly bool   `json:"admin_vpn_only"` // admin pages only from the VPN subnet and loopback
+	TrustProxy   bool   `json:"trust_proxy"`    // take the client IP from X-Forwarded-For (proxy mode)
 
 	// mqvpn server
-	ServerConf string `json:"server_conf"` // /etc/mqvpn/server.conf
+	ServerConf  string `json:"server_conf"`  // /etc/mqvpn/server.conf
 	ControlAddr string `json:"control_addr"` // 127.0.0.1:9090
-	DataDir    string `json:"data_dir"`    // /var/lib/mqvpn-admin
+	DataDir     string `json:"data_dir"`     // /var/lib/mqvpn-admin
 
 	// Accounts
 	AdminUser string `json:"admin_user"`

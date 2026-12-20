@@ -257,6 +257,30 @@ func (c *Config) SetControl(addr string) {
 	c.Control = addr
 }
 
+// DisableAuthKey comments out the [Auth] Key line (the global key that every
+// client may use), adding note after it. It reports whether a line changed.
+func (c *Config) DisableAuthKey(note string) bool {
+	section := ""
+	changed := false
+	for i, line := range c.lines {
+		if s, ok := sectionOf(line); ok {
+			section = s
+			continue
+		}
+		if k, _, ok := splitKV(line); ok && section == "auth" && strings.EqualFold(k, "key") {
+			c.lines[i] = "# " + strings.TrimSpace(line)
+			if note != "" {
+				c.lines[i] += "   # " + note
+			}
+			changed = true
+		}
+	}
+	if changed {
+		c.AuthKey = ""
+	}
+	return changed
+}
+
 // Bytes returns the file content.
 func (c *Config) Bytes() []byte {
 	var b bytes.Buffer

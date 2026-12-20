@@ -41,21 +41,21 @@ const (
 
 // Server is the HTTP handler.
 type Server struct {
-	Cfg      *config.Config
-	Mgr      *manager.Manager
-	Mon      *monitor.Monitor
-	Log      *auditlog.Log
-	Backups  *backup.Store
-	Version  string
+	Cfg     *config.Config
+	Mgr     *manager.Manager
+	Mon     *monitor.Monitor
+	Log     *auditlog.Log
+	Backups *backup.Store
+	Version string
 	// OnRestore runs after a backup was restored (reload config and users).
 	OnRestore func() error
 
-	tmpl     *template.Template
-	sess     *sessions
-	adminLim *limiter
+	tmpl      *template.Template
+	sess      *sessions
+	adminLim  *limiter
 	enrollLim *limiter
-	mux      *http.ServeMux
-	base     string // "" or "/vpn"
+	mux       *http.ServeMux
+	base      string // "" or "/vpn"
 }
 
 // New builds the server.
@@ -433,7 +433,9 @@ func (s *Server) connectionsPage(w http.ResponseWriter, r *http.Request, ss *ses
 		rows = append(rows, connRow{Conn: c, Online: online[c.Name]})
 	}
 	free := 0
+	globalKey := false
 	if conf, err := s.Mgr.Conf(); err == nil {
+		globalKey = conf.AuthKey != ""
 		if pfx, err := netip.ParsePrefix(conf.Subnet); err == nil {
 			total := (1 << (32 - pfx.Bits())) - 3
 			used := 0
@@ -451,7 +453,7 @@ func (s *Server) connectionsPage(w http.ResponseWriter, r *http.Request, ss *ses
 	s.Cfg.Lock()
 	perDay := s.Cfg.EnrollPerDay
 	s.Cfg.Unlock()
-	p.Data = map[string]any{"Conns": rows, "FreeIPs": free, "EnrolledToday": s.Mgr.EnrolledToday(), "PerDay": perDay}
+	p.Data = map[string]any{"Conns": rows, "FreeIPs": free, "EnrolledToday": s.Mgr.EnrolledToday(), "PerDay": perDay, "GlobalKey": globalKey}
 	s.render(w, "connections", p)
 }
 

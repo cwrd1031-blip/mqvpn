@@ -20,17 +20,17 @@ type sample struct {
 
 // PathView is one path with derived figures.
 type PathView struct {
-	ID        uint64  `json:"id"`
-	State     string  `json:"state"`
-	SRTTms    uint64  `json:"srtt_ms"`
-	MinRTTms  uint64  `json:"min_rtt_ms"`
-	Bytes     uint64  `json:"bytes"`
-	Share     float64 `json:"share"`      // % of this client's bytes since connect
-	Loss      float64 `json:"loss"`       // % since connect
+	ID         uint64  `json:"id"`
+	State      string  `json:"state"`
+	SRTTms     uint64  `json:"srtt_ms"`
+	MinRTTms   uint64  `json:"min_rtt_ms"`
+	Bytes      uint64  `json:"bytes"`
+	Share      float64 `json:"share"`       // % of this client's bytes since connect
+	Loss       float64 `json:"loss"`        // % since connect
 	LossRecent float64 `json:"loss_recent"` // % over the last minute, -1 if unknown
-	RateBps   float64 `json:"rate_bps"`   // bytes/s over the last minute
-	PktSent   uint64  `json:"pkt_sent"`
-	PktLost   uint64  `json:"pkt_lost"`
+	RateBps    float64 `json:"rate_bps"`    // bytes/s over the last minute
+	PktSent    uint64  `json:"pkt_sent"`
+	PktLost    uint64  `json:"pkt_lost"`
 }
 
 // ClientView is one connected device.
@@ -51,16 +51,16 @@ type ClientView struct {
 
 // View is what the Status page shows.
 type View struct {
-	OK          bool         `json:"ok"`
-	Error       string       `json:"error,omitempty"`
-	Updated     time.Time    `json:"updated"`
-	Version     string       `json:"version"`
-	UptimeSec   uint64       `json:"uptime_sec"`
-	NClients    int          `json:"n_clients"`
-	BytesTx     uint64       `json:"bytes_tx"`
-	BytesRx     uint64       `json:"bytes_rx"`
-	ServerLoss  float64      `json:"server_loss"`
-	Clients     []ClientView `json:"clients"`
+	OK         bool         `json:"ok"`
+	Error      string       `json:"error,omitempty"`
+	Updated    time.Time    `json:"updated"`
+	Version    string       `json:"version"`
+	UptimeSec  uint64       `json:"uptime_sec"`
+	NClients   int          `json:"n_clients"`
+	BytesTx    uint64       `json:"bytes_tx"`
+	BytesRx    uint64       `json:"bytes_rx"`
+	ServerLoss float64      `json:"server_loss"`
+	Clients    []ClientView `json:"clients"`
 }
 
 // Monitor polls the control API.

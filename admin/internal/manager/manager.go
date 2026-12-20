@@ -67,12 +67,12 @@ type Manager struct {
 
 // Errors shown to users.
 var (
-	ErrNotFound    = errors.New("no such connection")
-	ErrExists      = errors.New("a connection with that name already exists")
-	ErrBadName     = errors.New("name must be 1-63 characters: letters, digits, dot, dash or underscore")
-	ErrLastUser    = errors.New("this is the last user and the server has no shared key: removing it would lock everyone out")
-	ErrNotPending  = errors.New("this connection is not waiting for approval")
-	ErrIsDisabled  = errors.New("this connection is disabled")
+	ErrNotFound   = errors.New("no such connection")
+	ErrExists     = errors.New("a connection with that name already exists")
+	ErrBadName    = errors.New("name must be 1-63 characters: letters, digits, dot, dash or underscore")
+	ErrLastUser   = errors.New("this is the last user and the server has no shared key: removing it would lock everyone out")
+	ErrNotPending = errors.New("this connection is not waiting for approval")
+	ErrIsDisabled = errors.New("this connection is disabled")
 )
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
@@ -204,9 +204,9 @@ func (m *Manager) syncServer(conf *serverconf.Config) error {
 // Conn is one connection as the pages show it.
 type Conn struct {
 	Device
-	IP       string
-	Status   string // active, disabled, pending
-	HasKey   bool
+	IP     string
+	Status string // active, disabled, pending
+	HasKey bool
 }
 
 // List returns every connection sorted by name.

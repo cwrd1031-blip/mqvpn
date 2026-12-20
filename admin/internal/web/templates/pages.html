@@ -50,6 +50,7 @@
 
 {{define "connections"}}{{template "admin_top" .}}
 <h1>Connections</h1>
+{{if .Data.GlobalKey}}<div class="flash warn">server.conf still has a shared <span class="mono">[Auth] Key</span>: anyone with that key can connect, even after you disable or remove their connection. Run <span class="mono">mqvpn-admin adopt-key</span> and restart mqvpn-server to give it its own connection.</div>{{end}}
 <div class="card">
   <h2>Add a connection</h2>
   <form method="post" action="{{.Base}}/admin/connections/add" class="inline-form">

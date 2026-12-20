@@ -16,7 +16,7 @@ import (
 // Event is one log line.
 type Event struct {
 	Time   time.Time `json:"time"`
-	Actor  string    `json:"actor"`  // admin, enroll, system
+	Actor  string    `json:"actor"` // admin, enroll, system
 	IP     string    `json:"ip,omitempty"`
 	Action string    `json:"action"` // login, login_failed, add, remove, disable, enable, new_key, enroll, approve, reject, settings, restore, connect, disconnect
 	Target string    `json:"target,omitempty"`

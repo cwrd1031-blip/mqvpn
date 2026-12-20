@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -54,6 +55,8 @@ Usage:
                                                  (reads it from stdin when not a terminal)
   mqvpn-admin check    [-config FILE]           check the config, server.conf and control API
   mqvpn-admin link     [-config FILE] NAME      print the connection link of NAME
+  mqvpn-admin adopt-key [-config FILE]          turn the global [Auth] Key of server.conf into
+                                                 the connection "master" (restart mqvpn-server after)
   mqvpn-admin version
 
 Config file default: %s
@@ -71,7 +74,7 @@ func main() {
 	cfgPath := fs.String("config", defaultConfig, "config file")
 	enroll := fs.Bool("enroll", false, "passwd: set the shared account password")
 	switch cmd {
-	case "serve", "passwd", "check", "link":
+	case "serve", "passwd", "check", "link", "adopt-key":
 		fs.Parse(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Println(version)
@@ -91,6 +94,8 @@ func main() {
 		err = passwd(*cfgPath, *enroll)
 	case "check":
 		err = check(*cfgPath)
+	case "adopt-key":
+		err = adoptKey(*cfgPath)
 	case "link":
 		if fs.NArg() != 1 {
 			usage()
@@ -187,6 +192,81 @@ func check(path string) error {
 	if cfg.Host == "" {
 		fmt.Println("warning: host is empty: links cannot be built")
 	}
+	return nil
+}
+
+// adoptKey turns the global [Auth] Key of server.conf into the connection
+// "master", so that every client needs its own key and disabling or removing a
+// connection really locks it out. Clients that use the old key keep working:
+// it is now the key of "master". mqvpn-server must be restarted afterwards;
+// the output is "moved" when server.conf changed, "unchanged" otherwise.
+func adoptKey(path string) error {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	conf, err := serverconf.Load(cfg.ServerConf)
+	if err != nil {
+		return err
+	}
+	if conf.AuthKey == "" {
+		fmt.Println("unchanged")
+		return nil
+	}
+	note := "replaced by a User line; see mqvpn-admin"
+	owner := ""
+	for _, u := range conf.Users {
+		if u.Key == conf.AuthKey {
+			owner = u.Name
+		}
+	}
+	if owner == "" {
+		// Disabled and waiting devices are only in state.json: keep clear of
+		// their names and addresses too.
+		var st struct {
+			Devices map[string]struct {
+				IP string `json:"ip"`
+			} `json:"devices"`
+		}
+		if b, err := os.ReadFile(filepath.Join(cfg.DataDir, "state.json")); err == nil {
+			if err := json.Unmarshal(b, &st); err != nil {
+				return fmt.Errorf("state.json: %w", err)
+			}
+		}
+		var reserved []string
+		for _, d := range st.Devices {
+			if d.IP != "" {
+				reserved = append(reserved, d.IP)
+			}
+		}
+		name := "master"
+		for i := 2; ; i++ {
+			_, inConf := conf.User(name)
+			_, inState := st.Devices[name]
+			if !inConf && !inState {
+				break
+			}
+			name = fmt.Sprintf("master-%d", i)
+		}
+		ip, err := conf.NextFreeIP(reserved...)
+		if err != nil {
+			return err
+		}
+		conf.SetUsers(append(conf.Users, serverconf.User{Name: name, Key: conf.AuthKey, IP: ip}))
+		note = "now the key of the connection " + name
+	}
+	conf.DisableAuthKey(note)
+	old, err := os.ReadFile(cfg.ServerConf)
+	if err != nil {
+		return err
+	}
+	if err := serverconf.WriteFile(cfg.ServerConf+".before-adopt-key", old); err != nil {
+		return err
+	}
+	if err := conf.Save(); err != nil {
+		return err
+	}
+	fmt.Println("moved")
 	return nil
 }
 
