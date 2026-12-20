@@ -16,6 +16,11 @@ Phone setup (once):
 2. Install the APK, paste the connection link (or tap Scan QR code), tap Connect once (grants the VPN permission).
 3. Turn on Settings → "VPN only on Wi-Fi" and allow "Battery: Unrestricted" when asked
    (otherwise Android blocks a background app from starting the VPN).
+   On Xiaomi/HyperOS also set the app's Battery saver to "No restrictions" and turn Autostart on. The app cannot read
+   those settings, so the red battery line may stay; tap "Hide" once the phone is set up.
+
+Android's own Always-on VPN (instead of "VPN only on Wi-Fi"): since wifi11 the app connects with the saved server when
+Android starts it (after a reboot, or when Always-on is switched on), and the "Always-on VPN" row then shows On.
 
 Package id is `org.mqvpn.app.wifi`, app name "mqvpn Wi-Fi", so it installs next to the official app.
 Only one VPN runs at a time: uninstall or stop using the official app on that phone.
