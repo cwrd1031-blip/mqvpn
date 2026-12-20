@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -25,6 +27,7 @@ import (
 	"github.com/cwrd1031-blip/mqvpn/admin/internal/config"
 	"github.com/cwrd1031-blip/mqvpn/admin/internal/manager"
 	"github.com/cwrd1031-blip/mqvpn/admin/internal/monitor"
+	"github.com/cwrd1031-blip/mqvpn/admin/internal/serverconf"
 )
 
 //go:embed templates/*.html
@@ -56,6 +59,9 @@ type Server struct {
 	enrollLim *limiter
 	mux       *http.ServeMux
 	base      string // "" or "/vpn"
+	flashes   flashStore
+	// bcryptSem bounds concurrent password checks (bcrypt is CPU-heavy on purpose).
+	bcryptSem chan struct{}
 }
 
 // New builds the server.
@@ -83,6 +89,7 @@ func New(s *Server) (*Server, error) {
 	s.sess = newSessions(12 * time.Hour)
 	s.adminLim = newLimiter(5, 15*time.Minute)
 	s.enrollLim = newLimiter(5, 15*time.Minute)
+	s.bcryptSem = make(chan struct{}, 4)
 	s.base = strings.TrimSuffix(config.NormBase(s.Cfg.BasePath), "/")
 	s.routes()
 	return s, nil
@@ -210,11 +217,62 @@ func safeLink(l string) template.URL {
 	return ""
 }
 
-// ---------- flash via query ----------
+// ---------- flash messages ----------
+
+// Messages shown after a redirect are kept on the server and the URL only
+// carries a random id, so nobody can make the pages show a text of their own
+// with a crafted link.
+
+type flashMsg struct {
+	kind, msg string
+	expires   time.Time
+}
+
+type flashStore struct {
+	mu sync.Mutex
+	m  map[string]flashMsg
+}
+
+func (f *flashStore) put(kind, msg string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.m == nil {
+		f.m = map[string]flashMsg{}
+	}
+	now := time.Now()
+	if len(f.m) > 1000 {
+		for k, v := range f.m {
+			if now.After(v.expires) {
+				delete(f.m, k)
+			}
+		}
+		if len(f.m) > 5000 {
+			f.m = map[string]flashMsg{}
+		}
+	}
+	id := randHex(8)
+	f.m[id] = flashMsg{kind: kind, msg: msg, expires: now.Add(2 * time.Minute)}
+	return id
+}
+
+func (f *flashStore) take(id string) (flashMsg, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.m[id]
+	if !ok {
+		return v, false
+	}
+	delete(f.m, id)
+	return v, time.Now().Before(v.expires)
+}
+
+// flashParam returns "m=<id>" for a message to show after the redirect.
+func (s *Server) flashParam(kind, msg string) string {
+	return "m=" + s.flashes.put(kind, msg)
+}
 
 func (s *Server) redirectFlash(w http.ResponseWriter, r *http.Request, path, kind, msg string) {
-	q := "?" + "fk=" + kind + "&f=" + urlEscape(msg)
-	http.Redirect(w, r, s.base+path+q, http.StatusSeeOther)
+	http.Redirect(w, r, s.base+path+"?"+s.flashParam(kind, msg), http.StatusSeeOther)
 }
 
 func urlEscape(s string) string {
@@ -230,16 +288,13 @@ func urlEscape(s string) string {
 	return b.String()
 }
 
-func flashFrom(r *http.Request, p *page) {
-	if f := r.URL.Query().Get("f"); f != "" {
-		if len(f) > 300 {
-			f = f[:300]
-		}
-		p.Flash = f
-		switch r.URL.Query().Get("fk") {
-		case "error", "warn", "ok":
-			p.FlashKind = r.URL.Query().Get("fk")
-		}
+func (s *Server) flashFrom(r *http.Request, p *page) {
+	id := r.URL.Query().Get("m")
+	if id == "" {
+		return
+	}
+	if f, ok := s.flashes.take(id); ok {
+		p.Flash, p.FlashKind = f.msg, f.kind
 	}
 }
 
@@ -296,7 +351,7 @@ func (s *Server) auth(h authedHandler) http.HandlerFunc {
 			return
 		}
 		if r.Method == http.MethodPost {
-			if err := r.ParseForm(); err != nil || r.PostForm.Get("csrf") != ss.csrf {
+			if err := r.ParseForm(); err != nil || !sameToken(r.PostForm.Get("csrf"), ss.csrf) {
 				http.Error(w, "The form expired. Go back, reload the page and try again.", http.StatusForbidden)
 				return
 			}
@@ -325,7 +380,7 @@ func (s *Server) adminPage(r *http.Request, ss *session, title, nav string) *pag
 			}
 		}
 	}
-	flashFrom(r, p)
+	s.flashFrom(r, p)
 	return p
 }
 
@@ -341,10 +396,23 @@ func (s *Server) anonCSRF(w http.ResponseWriter, r *http.Request) string {
 
 func (s *Server) checkAnonCSRF(r *http.Request) bool {
 	c, err := r.Cookie(cookieCSRF)
-	return err == nil && c.Value != "" && r.PostForm.Get("csrf") == c.Value
+	return err == nil && c.Value != "" && sameToken(r.PostForm.Get("csrf"), c.Value)
+}
+
+func sameToken(a, b string) bool {
+	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // ---------- login ----------
+
+func (s *Server) checkLogin(wantUser, hash, user, pw string) bool {
+	if len(pw) > 200 || len(user) > 200 {
+		return false
+	}
+	s.bcryptSem <- struct{}{}
+	defer func() { <-s.bcryptSem }()
+	return checkLogin(wantUser, hash, user, pw)
+}
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if s.currentSession(r) != nil {
@@ -352,7 +420,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &page{Title: "Admin sign in", Icon: "admin_panel_settings", CSRF: s.anonCSRF(w, r)}
-	flashFrom(r, p)
+	s.flashFrom(r, p)
 	s.render(w, "login", p)
 }
 
@@ -370,7 +438,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	wantUser, hash := s.Cfg.AdminUser, s.Cfg.AdminHash
 	s.Cfg.Unlock()
 	user := r.PostForm.Get("username")
-	if !checkLogin(wantUser, hash, user, r.PostForm.Get("password")) {
+	if !s.checkLogin(wantUser, hash, user, r.PostForm.Get("password")) {
 		locked := s.adminLim.fail(ip)
 		detail := ""
 		if locked {
@@ -473,17 +541,17 @@ func (s *Server) connAdd(w http.ResponseWriter, r *http.Request, ss *session) {
 	warn, err := s.Mgr.Add(name, "", manager.SourceManual)
 	if err == nil {
 		s.Log.Add(auditlog.Event{Actor: ss.user, IP: s.ip(r), Action: "add", Target: name})
-		http.Redirect(w, r, s.base+"/admin/connections/link?name="+urlEscape(name)+warnQuery(warn), http.StatusSeeOther)
+		http.Redirect(w, r, s.base+"/admin/connections/link?name="+urlEscape(name)+s.warnQuery(warn), http.StatusSeeOther)
 		return
 	}
 	s.result(w, r, "/admin/connections", "", nil, err)
 }
 
-func warnQuery(warn error) string {
+func (s *Server) warnQuery(warn error) string {
 	if warn == nil {
 		return ""
 	}
-	return "&fk=warn&f=" + urlEscape(warn.Error())
+	return "&" + s.flashParam("warn", warn.Error())
 }
 
 func (s *Server) connAction(w http.ResponseWriter, r *http.Request, ss *session) {
@@ -518,7 +586,7 @@ func (s *Server) connAction(w http.ResponseWriter, r *http.Request, ss *session)
 		s.Log.Add(auditlog.Event{Actor: ss.user, IP: s.ip(r), Action: logAction, Target: name})
 	}
 	if err == nil && action == "newkey" && warn == nil {
-		http.Redirect(w, r, s.base+"/admin/connections/link?name="+urlEscape(name)+"&fk=ok&f="+urlEscape(msg), http.StatusSeeOther)
+		http.Redirect(w, r, s.base+"/admin/connections/link?name="+urlEscape(name)+"&"+s.flashParam("ok", msg), http.StatusSeeOther)
 		return
 	}
 	s.result(w, r, "/admin/connections", msg, warn, err)
@@ -683,6 +751,12 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request, ss *sessio
 		return
 	}
 	s.Cfg.Lock()
+	old := struct {
+		host                    string
+		vpnPort, perDay         int
+		enroll, approval, vpnOn bool
+		enrollUser              string
+	}{s.Cfg.Host, s.Cfg.VPNPort, s.Cfg.EnrollPerDay, s.Cfg.EnrollEnabled, s.Cfg.RequireApproval, s.Cfg.AdminVPNOnly, s.Cfg.EnrollUser}
 	hostChanged := s.Cfg.Host != host
 	s.Cfg.Host = host
 	if conf != nil && vpnPort == conf.ListenPort() {
@@ -696,6 +770,12 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request, ss *sessio
 	s.Cfg.EnrollPerDay = perDay
 	s.Cfg.AdminVPNOnly = vpnOnly
 	err = s.Cfg.Save()
+	if err != nil {
+		// Nothing was saved: keep running with the old values too.
+		s.Cfg.Host, s.Cfg.VPNPort, s.Cfg.EnrollPerDay = old.host, old.vpnPort, old.perDay
+		s.Cfg.EnrollEnabled, s.Cfg.RequireApproval, s.Cfg.AdminVPNOnly = old.enroll, old.approval, old.vpnOn
+		s.Cfg.EnrollUser = old.enrollUser
+	}
 	s.Cfg.Unlock()
 	if err != nil {
 		s.redirectFlash(w, r, "/admin/settings", "error", "Saving failed: "+err.Error())
@@ -716,7 +796,7 @@ func (s *Server) passwordSave(w http.ResponseWriter, r *http.Request, ss *sessio
 	s.Cfg.Lock()
 	adminHash := s.Cfg.AdminHash
 	s.Cfg.Unlock()
-	if !checkLogin(ss.user, adminHash, ss.user, f.Get("current")) {
+	if !s.checkLogin(ss.user, adminHash, ss.user, f.Get("current")) {
 		s.Log.Add(auditlog.Event{Actor: ss.user, IP: s.ip(r), Action: "password_failed", Detail: which})
 		s.redirectFlash(w, r, "/admin/settings", "error", "The current admin password is wrong.")
 		return
@@ -741,6 +821,7 @@ func (s *Server) passwordSave(w http.ResponseWriter, r *http.Request, ss *sessio
 	}
 	s.Backups.Create("password change")
 	s.Cfg.Lock()
+	oldAdmin, oldEnroll := s.Cfg.AdminHash, s.Cfg.EnrollHash
 	switch which {
 	case "admin":
 		s.Cfg.AdminHash = h
@@ -752,6 +833,9 @@ func (s *Server) passwordSave(w http.ResponseWriter, r *http.Request, ss *sessio
 		return
 	}
 	err = s.Cfg.Save()
+	if err != nil {
+		s.Cfg.AdminHash, s.Cfg.EnrollHash = oldAdmin, oldEnroll
+	}
 	s.Cfg.Unlock()
 	if err != nil {
 		s.redirectFlash(w, r, "/admin/settings", "error", "Saving failed: "+err.Error())
@@ -781,7 +865,7 @@ func (s *Server) enrollConf() (enabled bool, user, hash string, perDay int, appr
 func (s *Server) enrollPage(w http.ResponseWriter, r *http.Request) {
 	enabled, _, _, _, _ := s.enrollConf()
 	p := &page{Title: "Get a VPN connection", Icon: "vpn_lock", CSRF: s.anonCSRF(w, r)}
-	flashFrom(r, p)
+	s.flashFrom(r, p)
 	p.Data = map[string]any{"Disabled": !enabled, "Username": "", "Device": ""}
 	s.render(w, "enroll", p)
 }
@@ -814,7 +898,7 @@ func (s *Server) doEnroll(r *http.Request, user, pw, device, deviceID string) (m
 	if b, d := s.enrollLim.blocked(ip); b {
 		return manager.EnrollResult{}, &enrollErr{"locked", http.StatusTooManyRequests, fmt.Sprintf("Too many failed sign-ins. Try again in %d minutes.", int(d.Minutes())+1)}
 	}
-	if !checkLogin(wantUser, hash, user, pw) {
+	if !s.checkLogin(wantUser, hash, user, pw) {
 		locked := s.enrollLim.fail(ip)
 		detail := ""
 		if locked {
@@ -833,7 +917,11 @@ func (s *Server) doEnroll(r *http.Request, user, pw, device, deviceID string) (m
 		return res, &enrollErr{"device_disabled", http.StatusForbidden, "This device's connection is disabled. Ask the administrator."}
 	case err != nil:
 		log.Printf("enroll: %v", err)
-		return res, &enrollErr{"server_error", http.StatusInternalServerError, "The server could not create the connection: " + err.Error()}
+		msg := "The server could not create the connection. Ask the administrator."
+		if errors.Is(err, serverconf.ErrSubnetFull) {
+			msg = "The VPN has no free address left. Ask the administrator."
+		}
+		return res, &enrollErr{"server_error", http.StatusInternalServerError, msg}
 	}
 	if !res.Reused {
 		detail := "label: " + device

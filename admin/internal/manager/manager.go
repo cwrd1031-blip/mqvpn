@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cwrd1031-blip/mqvpn/admin/internal/backup"
 	"github.com/cwrd1031-blip/mqvpn/admin/internal/control"
@@ -554,6 +556,23 @@ var ErrDailyLimit = errors.New("the daily limit of new devices is reached; try a
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
 
+// cleanLabel drops control characters and keeps at most 60 characters.
+func cleanLabel(label string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(label) {
+		if unicode.IsControl(r) || r == utf8.RuneError || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if n == 60 {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func slug(label string) string {
 	s := slugRe.ReplaceAllString(strings.ToLower(label), "-")
 	s = strings.Trim(s, "-")
@@ -580,10 +599,7 @@ func randSuffix() string {
 // when the device enrolled before, otherwise a new one (pending when
 // approval is required). perDay 0 means no limit.
 func (m *Manager) Enroll(label, deviceID string, perDay int, requireApproval bool) (EnrollResult, error) {
-	label = strings.TrimSpace(label)
-	if len(label) > 60 {
-		label = label[:60]
-	}
+	label = cleanLabel(label)
 	if label == "" {
 		return EnrollResult{}, errors.New("enter a device name")
 	}

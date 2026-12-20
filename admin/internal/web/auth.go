@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -119,6 +120,7 @@ func newLimiter(max int, lock time.Duration) *limiter {
 
 // blocked reports whether ip is locked out and for how long.
 func (l *limiter) blocked(ip string) (bool, time.Duration) {
+	ip = limKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	f, ok := l.m[ip]
@@ -133,6 +135,7 @@ func (l *limiter) blocked(ip string) (bool, time.Duration) {
 
 // fail records a failure; it returns true when the IP just got locked.
 func (l *limiter) fail(ip string) bool {
+	ip = limKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -157,9 +160,28 @@ func (l *limiter) fail(ip string) bool {
 }
 
 func (l *limiter) ok(ip string) {
+	ip = limKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.m, ip)
+}
+
+// limKey groups IPv6 addresses by /64: one machine usually has a whole /64
+// and could otherwise try again from a new address after every lockout.
+func limKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
 }
 
 // clientIP returns the address of the browser or app. Behind a trusted proxy
