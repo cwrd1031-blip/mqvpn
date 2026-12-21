@@ -12,6 +12,7 @@ on:
     paths-ignore:
       - 'admin/**'
       - '.github/workflows/admin-release.yml'
+      - '**.md'
 
 permissions:
   contents: write
