@@ -124,8 +124,7 @@ func readPassword(prompt string) (string, error) {
 }
 
 func passwd(path string, enroll bool) error {
-	cfg, err := config.Load(path)
-	if err != nil {
+	if _, err := config.Load(path); err != nil {
 		return err
 	}
 	who := "admin"
@@ -153,6 +152,11 @@ func passwd(path string, enroll bool) error {
 	if err != nil {
 		return err
 	}
+	// Load only now: the web page may have saved settings during the prompt.
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
 	cfg.Lock()
 	if enroll {
 		cfg.EnrollHash = h
@@ -162,7 +166,7 @@ func passwd(path string, enroll bool) error {
 	err = cfg.Save()
 	cfg.Unlock()
 	if err == nil {
-		fmt.Fprintln(os.Stderr, "Password saved. Restart is not needed.")
+		fmt.Fprintln(os.Stderr, "Password saved. It works at once, no restart is needed.")
 	}
 	return err
 }

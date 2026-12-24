@@ -122,6 +122,31 @@ func (c *Config) SetPath(p string) { c.path = p }
 func (c *Config) Lock()   { c.mu.Lock() }
 func (c *Config) Unlock() { c.mu.Unlock() }
 
+// ReloadHashes takes over the password hashes of the file, which
+// `mqvpn-admin passwd` may have changed while the service runs. When the file
+// cannot be read the current hashes stay. The caller holds the lock.
+func (c *Config) ReloadHashes() (adminChanged bool) {
+	data, err := os.ReadFile(c.path)
+	if err != nil {
+		return false
+	}
+	var f struct {
+		AdminHash  string `json:"admin_hash"`
+		EnrollHash string `json:"enroll_hash"`
+	}
+	if json.Unmarshal(data, &f) != nil {
+		return false
+	}
+	if f.EnrollHash != "" {
+		c.EnrollHash = f.EnrollHash
+	}
+	if f.AdminHash != "" && f.AdminHash != c.AdminHash {
+		c.AdminHash = f.AdminHash
+		return true
+	}
+	return false
+}
+
 // Save writes the config atomically with mode 0600. The caller holds the lock.
 func (c *Config) Save() error {
 	if c.path == "" {

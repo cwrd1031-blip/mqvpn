@@ -300,10 +300,19 @@ func (s *Server) flashFrom(r *http.Request, p *page) {
 
 // ---------- admin access ----------
 
+// syncPasswords picks up a password set with `mqvpn-admin passwd`. The caller
+// holds the Cfg lock. A new admin password signs everyone out.
+func (s *Server) syncPasswords() {
+	if s.Cfg.ReloadHashes() {
+		s.sess.dropAll()
+	}
+}
+
 // adminOnly hides the admin pages from outside the VPN when admin_vpn_only is set.
 func (s *Server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.Cfg.Lock()
+		s.syncPasswords()
 		vpnOnly := s.Cfg.AdminVPNOnly
 		s.Cfg.Unlock()
 		if vpnOnly && !s.fromVPN(r) {
@@ -751,6 +760,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request, ss *sessio
 		return
 	}
 	s.Cfg.Lock()
+	s.syncPasswords() // Save writes the hashes too: never an outdated one
 	old := struct {
 		host                    string
 		vpnPort, perDay         int
@@ -821,6 +831,7 @@ func (s *Server) passwordSave(w http.ResponseWriter, r *http.Request, ss *sessio
 	}
 	s.Backups.Create("password change")
 	s.Cfg.Lock()
+	s.syncPasswords()
 	oldAdmin, oldEnroll := s.Cfg.AdminHash, s.Cfg.EnrollHash
 	switch which {
 	case "admin":
@@ -859,6 +870,7 @@ func (s *Server) passwordSave(w http.ResponseWriter, r *http.Request, ss *sessio
 func (s *Server) enrollConf() (enabled bool, user, hash string, perDay int, approval bool) {
 	s.Cfg.Lock()
 	defer s.Cfg.Unlock()
+	s.syncPasswords()
 	return s.Cfg.EnrollEnabled && s.Cfg.EnrollHash != "", s.Cfg.EnrollUser, s.Cfg.EnrollHash, s.Cfg.EnrollPerDay, s.Cfg.RequireApproval
 }
 

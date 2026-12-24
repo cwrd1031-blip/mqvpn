@@ -10,8 +10,8 @@
 # Run it again after a failure: it continues at the step that failed.
 set -Eeuo pipefail
 
-ADMIN_VERSION="${ADMIN_VERSION:-0.1.0}"
-MQVPN_VERSION="${MQVPN_VERSION:-0.24.0}"
+ADMIN_VERSION="${ADMIN_VERSION:-0.1.1}"
+MQVPN_VERSION="${MQVPN_VERSION:-0.25.0}"
 FORK_REPO="cwrd1031-blip/mqvpn"
 UPSTREAM_REPO="mqvpn/mqvpn"
 
@@ -355,6 +355,19 @@ conf_enable_control() {
     fi
 }
 
+conf_default_cc() { # CC = bbr under [Multipath], unless a CC line is there; returns 1 when nothing changed
+    if awk '/^[[:space:]]*\[/{s=tolower($0); gsub(/[[:space:]\[\]]/, "", s)}
+            s=="multipath" && tolower($0) ~ /^[[:space:]]*cc[[:space:]]*=/{f=1} END{exit !f}' "$SERVER_CONF"; then
+        return 1
+    fi
+    awk '{ print }
+        !done && /^[[:space:]]*\[/ { s=tolower($0); gsub(/[[:space:]\[\]]/, "", s)
+            if (s=="multipath") { print "CC = bbr"; done=1 } }
+        END { if (!done) print "\n[Multipath]\nCC = bbr" }' "$SERVER_CONF" > "$SERVER_CONF.tmp" \
+        && chmod 600 "$SERVER_CONF.tmp" && mv "$SERVER_CONF.tmp" "$SERVER_CONF" \
+        || die "Writing $SERVER_CONF failed."
+}
+
 step_server_conf() {
     [ -f "$SERVER_CONF" ] || die "$SERVER_CONF is missing (the mqvpn-server package did not create it)."
     local bk
@@ -375,6 +388,7 @@ step_server_conf() {
         save_answers
     fi
     conf_enable_control
+    if conf_default_cc; then ok "Congestion control: bbr (CC under [Multipath] in server.conf)."; fi
     chmod 600 "$SERVER_CONF"
     systemctl enable mqvpn-server >/dev/null 2>&1 || true
     say "Restarting mqvpn-server..."
@@ -693,7 +707,25 @@ if [ "$CMD" = update ]; then
     say "Updating mqvpn-admin to $ADMIN_VERSION (and mqvpn to $MQVPN_VERSION if older)..."
     step_preflight
     cp -a "$ADMIN_CFG" "$ADMIN_CFG.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+    # Before step_mqvpn: a newer package normally restarts the server by itself,
+    # so connected devices are interrupted only once.
+    CC_CHANGED=0
+    CONF_BACKUP="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"
+    cp -p "$SERVER_CONF" "$CONF_BACKUP"
+    if conf_default_cc; then
+        CC_CHANGED=1
+        ok "server.conf had no CC setting: congestion control is now bbr. Backup: $CONF_BACKUP"
+    else
+        rm -f "$CONF_BACKUP"
+        ok "server.conf has its own CC setting; keeping it."
+    fi
+    OLD_PID=$(systemctl show -p MainPID --value mqvpn-server)
     step_mqvpn
+    if [ "$CC_CHANGED" = 1 ] && [ "$(systemctl show -p MainPID --value mqvpn-server)" = "$OLD_PID" ]; then
+        say "Restarting mqvpn-server (devices reconnect in about 10 seconds)..."
+        systemctl restart mqvpn-server || die "mqvpn-server did not start. See: journalctl -u mqvpn-server -n 50"
+    fi
+    wait_control || die "The control API at $CONTROL_ADDR does not answer. See: journalctl -u mqvpn-server -n 50"
     step_admin_binary
     systemctl restart mqvpn-admin
     step_check

@@ -18,7 +18,7 @@ once through the server's control API (`[Control] Listen = 127.0.0.1:9090`).
 On an Ubuntu or Debian server, as root:
 
 ```sh
-curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.0/install-mqvpn.sh -o install-mqvpn.sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.1/install-mqvpn.sh -o install-mqvpn.sh
 sudo bash install-mqvpn.sh
 ```
 
@@ -37,6 +37,13 @@ sudo bash install-mqvpn.sh --uninstall   # or --purge (also settings, backups, l
 The installer turns a global `[Auth] Key` of server.conf into the connection
 `master` (`mqvpn-admin adopt-key`): clients that use the old key keep working,
 and every connection has its own key, so disabling one really locks it out.
+
+The installer sets the server's congestion control to BBR (`CC = bbr` under
+`[Multipath]` in server.conf): in our phone tests downloads were faster and
+steadier than with mqvpn's own default, `bbr2`. A `CC` line that is already
+there is kept, by an install and by `update`; to use `bbr2`, write `CC = bbr2`.
+`update` restarts the VPN server when it adds the line or installs a newer
+mqvpn; devices reconnect in about 10 seconds.
 
 ## HTTPS
 
@@ -71,6 +78,9 @@ mqvpn-admin check     [-config FILE]           check config, server.conf and con
 mqvpn-admin link      [-config FILE] NAME      print the link of a connection
 mqvpn-admin adopt-key [-config FILE]           move the global [Auth] Key to the connection "master"
 ```
+
+`passwd` works at once, without a restart; a new admin password also ends the
+open admin sessions.
 
 ## Config (`/etc/mqvpn-admin/config.json`)
 

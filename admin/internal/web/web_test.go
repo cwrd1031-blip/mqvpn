@@ -37,12 +37,13 @@ const (
 )
 
 type env struct {
-	t    *testing.T
-	ts   *httptest.Server
-	srv  *Server
-	cfg  *config.Config
-	fc   *fakectl.Server
-	base string
+	t       *testing.T
+	ts      *httptest.Server
+	srv     *Server
+	cfg     *config.Config
+	fc      *fakectl.Server
+	base    string
+	cfgPath string
 }
 
 func writeCert(t *testing.T, path string) {
@@ -101,7 +102,7 @@ func newEnv(t *testing.T, mod func(c *config.Config)) *env {
 	}
 	ts := httptest.NewTLSServer(srv)
 	t.Cleanup(ts.Close)
-	return &env{t: t, ts: ts, srv: srv, cfg: cfg, fc: fc, base: strings.TrimSuffix(config.NormBase(cfg.BasePath), "/")}
+	return &env{t: t, ts: ts, srv: srv, cfg: cfg, fc: fc, base: strings.TrimSuffix(config.NormBase(cfg.BasePath), "/"), cfgPath: filepath.Join(dir, "config.json")}
 }
 
 func (e *env) client() *http.Client {
@@ -468,6 +469,73 @@ func TestSettingsAndPassword(t *testing.T) {
 	}
 	if r, _ := e.get(c, "/admin/status"); r.StatusCode != 200 {
 		t.Fatal("this browser signed out after its own password change")
+	}
+}
+
+// A password set with `mqvpn-admin passwd` while the service runs works at
+// once, and later saves of the web pages keep it.
+func TestPasswordChangedInFile(t *testing.T) {
+	e := newEnv(t, nil)
+	e.cfg.Lock()
+	err := e.cfg.Save()
+	e.cfg.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	e.login(c)
+	setInFile := func(admin, enroll string) *config.Config {
+		t.Helper()
+		f, err := config.Load(e.cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if admin != "" {
+			f.AdminHash, _ = HashPassword(admin)
+		}
+		if enroll != "" {
+			f.EnrollHash, _ = HashPassword(enroll)
+		}
+		if err := f.Save(); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	// Shared account: in use at once, admin stays signed in, settings keep it.
+	f := setInFile("", "newshared1")
+	if _, _, hash, _, _ := e.srv.enrollConf(); hash != f.EnrollHash {
+		t.Fatal("new shared password not in use")
+	}
+	_, body := e.get(c, "/admin/settings")
+	m := csrfRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("signed out by a new shared password")
+	}
+	f = setInFile("", "newshared2")
+	e.post(c, "/admin/settings", url.Values{"csrf": {m[1]}, "host": {"1.2.3.4"}, "vpn_port": {"443"}, "enroll_per_day": {"5"}, "enroll_user": {"user"}, "enroll_enabled": {"1"}})
+	got, err := config.Load(e.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Host != "1.2.3.4" || got.EnrollHash != f.EnrollHash {
+		t.Fatalf("settings save: host %q, new shared password kept: %v", got.Host, got.EnrollHash == f.EnrollHash)
+	}
+
+	// Admin: open sessions end and only the new password signs in.
+	f = setInFile("newadminpass1", "")
+	if r, _ := e.get(c, "/admin/status"); r.StatusCode != http.StatusSeeOther {
+		t.Fatal("still signed in after the admin password changed")
+	}
+	if e.cfg.AdminHash != f.AdminHash {
+		t.Fatal("new admin password not in use")
+	}
+
+	// A broken file changes nothing.
+	os.WriteFile(e.cfgPath, []byte("{"), 0o600)
+	e.get(c, "/admin/login")
+	if e.cfg.AdminHash != f.AdminHash {
+		t.Fatal("broken file changed the password")
 	}
 }
 
