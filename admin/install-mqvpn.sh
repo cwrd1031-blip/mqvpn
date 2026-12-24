@@ -10,7 +10,7 @@
 # Run it again after a failure: it continues at the step that failed.
 set -Eeuo pipefail
 
-ADMIN_VERSION="${ADMIN_VERSION:-0.1.2}"
+ADMIN_VERSION="${ADMIN_VERSION:-0.1.3}"
 MQVPN_VERSION="${MQVPN_VERSION:-0.25.0}"
 FORK_REPO="cwrd1031-blip/mqvpn"
 UPSTREAM_REPO="mqvpn/mqvpn"
@@ -179,8 +179,11 @@ ask_direct() {
     if [ -z "${DIRECT:-}" ]; then
         echo "  VPN devices that call the public address $PUBLIC_IP would go out to the router and"
         echo "  back in (NAT loopback: slow, and many routers cannot do it). A direct path hands"
-        echo "  those packets, on every port, straight to this machine. Answer n if the router also"
-        echo "  forwards ports to other machines, or to different port numbers, that VPN devices use."
+        echo "  those packets straight to this machine."
+        echo "  Note: VPN devices that call the public address then reach only this server, on every"
+        echo "  port. Ports that the router forwards to another machine (for example a camera"
+        echo "  recorder), or to a different port number, will not work for them: answer n if they"
+        echo "  need those. If the router forwards ports only to this server, nothing is lost."
     fi
     yesno DIRECT "Add the direct path for VPN devices?" y
 }

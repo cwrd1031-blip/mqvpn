@@ -18,7 +18,7 @@ once through the server's control API (`[Control] Listen = 127.0.0.1:9090`).
 On an Ubuntu or Debian server, as root:
 
 ```sh
-curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.2/install-mqvpn.sh -o install-mqvpn.sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.3/install-mqvpn.sh -o install-mqvpn.sh
 sudo bash install-mqvpn.sh
 ```
 
