@@ -185,9 +185,30 @@ class DemoSettingsTest {
     }
 
     @Test
-    fun `redundant mode sends with bbr, otherwise the default bbr2`() {
-        assertEquals(MqvpnConfig.CongestionControl.BBR, DemoSettings(redundantEnabled = true).toMqvpnConfig().cc)
-        assertEquals(MqvpnConfig.CongestionControl.BBR2, DemoSettings(redundantEnabled = false).toMqvpnConfig().cc)
+    fun `redundant mode sends with bbr, otherwise the chosen congestion control`() {
+        assertEquals(MqvpnConfig.CongestionControl.BBR, DemoSettings(redundantEnabled = true, congestionControl = "CUBIC").toMqvpnConfig().cc)
+        assertEquals(MqvpnConfig.CongestionControl.CUBIC, DemoSettings(redundantEnabled = false, congestionControl = "CUBIC").toMqvpnConfig().cc)
+    }
+
+    @Test
+    fun `congestion control defaults to bbr and each choice reaches the config`() {
+        assertEquals(MqvpnConfig.CongestionControl.BBR, DemoSettings().toMqvpnConfig().cc)
+        MqvpnConfig.CongestionControl.entries.forEach { cc ->
+            assertEquals(cc, DemoSettings(congestionControl = cc.name).toMqvpnConfig().cc)
+        }
+    }
+
+    @Test
+    fun `congestion control falls back to bbr on unknown name`() {
+        assertEquals(MqvpnConfig.CongestionControl.BBR, DemoSettings(congestionControl = "NOT_A_REAL_CC").toMqvpnConfig().cc)
+    }
+
+    @Test
+    fun `redundant mode uses bbr whatever congestion control is chosen`() {
+        MqvpnConfig.CongestionControl.entries.forEach { cc ->
+            val s = DemoSettings(redundantEnabled = true, congestionControl = cc.name)
+            assertEquals(MqvpnConfig.CongestionControl.BBR, s.toMqvpnConfig().cc)
+        }
     }
 
     @Test

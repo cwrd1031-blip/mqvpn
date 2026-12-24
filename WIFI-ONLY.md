@@ -9,6 +9,8 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
 - When the phone joins any Wi-Fi: waits 3 s, then connects with the saved server settings.
 - With no Wi-Fi for 30 s the VPN is turned off, also a session started by hand on 4G (short Wi-Fi drops are still covered by 4G bonding).
 - While on Wi-Fi, a VPN turned off by hand turns itself back on after 5 s (the Home screen says so in an orange note); to keep it off, switch "VPN only on Wi-Fi" off. After a connection error it retries every 60 s while on Wi-Fi.
+- Settings → Advanced → "Congestion control" (wifi15): BBR (default), BBR2 or CUBIC. It decides how fast the phone sends,
+  so it affects uploads only; downloads follow the server's setting. Redundant always uses BBR.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.
 - **Sign in with account** (wifi13, Setup and Settings → Server): for a server with mqvpn-admin (`admin/`). Type the
   server (domain or IP, e.g. `vpn.example.com` or `https://example.com/vpn`), the shared username and password, and a

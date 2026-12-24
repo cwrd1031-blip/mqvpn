@@ -112,6 +112,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
+            congestionControl = "CUBIC",
         )
 
         repo.save(nonDefault)
@@ -133,6 +134,20 @@ class SettingsRepositoryTest {
 
         val expected = DemoSettings(serverAddress = "198.51.100.9", serverPort = 51820)
         assertEquals(expected, result)
+    }
+
+    @Test
+    fun `an update from the test build uses bbr and keeps the server`() = runTest(testDispatcher) {
+        val store = newDataStore(newFile())
+        store.edit { prefs ->
+            prefs[stringPreferencesKey("server_address")] = "198.51.100.9"
+            prefs[stringPreferencesKey("congestion_control")] = "BBR2"
+        }
+
+        val result = SettingsRepository(store).settings.first()
+
+        assertEquals("BBR", result.congestionControl)
+        assertEquals("198.51.100.9", result.serverAddress)
     }
 
     @Test
@@ -274,6 +289,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
+            congestionControl = "CUBIC",
         )
 
         repo.save(nonDefault)

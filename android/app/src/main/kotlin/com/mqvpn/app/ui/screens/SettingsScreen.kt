@@ -66,6 +66,7 @@ import com.mqvpn.app.ui.theme.LocalMqColors
 import com.mqvpn.app.ui.theme.MqColors
 import com.mqvpn.app.wifi.WifiAutoSection
 import com.mqvpn.sdk.core.MqvpnSdk
+import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -232,6 +233,18 @@ fun SettingsScreen(
                         }
                     }
                     Hairline()
+                    Column(Modifier.padding(vertical = 11.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Congestion control", color = c.text, fontSize = 13.sp)
+                        // Redundant ignores the saved choice (DemoSettings.toMqvpnConfig), so show what is really used.
+                        val cc = if (s.redundantEnabled) MqvpnConfig.CongestionControl.BBR else s.congestionControlEnum()
+                        for ((opt, label, dim) in CC_OPTIONS) {
+                            SplitRadio(opt == cc, editable && !s.redundantEnabled, label, dim, c) {
+                                settingsVm.update { it.copy(congestionControl = opt.name) }
+                            }
+                        }
+                        if (s.redundantEnabled) Text("Redundant always uses BBR", color = c.t2, fontSize = 11.sp, modifier = Modifier.padding(start = 26.dp))
+                    }
+                    Hairline()
                     ToggleRow(
                         "Smooth out packet order",
                         "Re-order packets that arrive mixed-up across connections" +
@@ -316,6 +329,12 @@ private val SPLIT_OPTIONS = listOf(
         "— sends UDP uploads on every connection at once, for streams that tolerate duplicates (SRT, RIST, RTP); uses more data",
     ),
     Triple(SplitChoice.BACKUP, "Backup", "— backup connections stay idle until the others fail"),
+)
+
+private val CC_OPTIONS = listOf(
+    Triple(MqvpnConfig.CongestionControl.BBR, "BBR", "(default)"),
+    Triple(MqvpnConfig.CongestionControl.BBR2, "BBR2", ""),
+    Triple(MqvpnConfig.CongestionControl.CUBIC, "CUBIC", ""),
 )
 
 @Composable
