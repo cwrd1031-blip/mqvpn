@@ -93,6 +93,15 @@ fun pathCardViews(paths: List<PathInfo>, available: Set<PathType>, sample: Bandw
     }
 }
 
+/**
+ * Home's "Using N of M connections" over the cards Home lists: the connections the engine has
+ * Active, as desktop Home.svelte counts them. A rate threshold would say 0 while an upload-heavy
+ * or idle tunnel runs on every connection. With no Active one left the standby backups carry
+ * the traffic, so they count then.
+ */
+fun usingCount(cards: List<PathCardView>): Int =
+    cards.count { it.active }.takeIf { it > 0 } ?: cards.count { it.connected }
+
 /** The notice above every tab. WARN stays until the paths change again; OK goes away by itself. */
 data class BannerView(val text: String, val tone: Tone)
 

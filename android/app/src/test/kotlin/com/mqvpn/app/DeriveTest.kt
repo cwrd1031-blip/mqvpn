@@ -11,6 +11,7 @@ import com.mqvpn.app.ui.fmtElapsed
 import com.mqvpn.app.ui.fmtMbps
 import com.mqvpn.app.ui.pathCardViews
 import com.mqvpn.app.ui.statusView
+import com.mqvpn.app.ui.usingCount
 import com.mqvpn.sdk.core.model.MqvpnError
 import com.mqvpn.sdk.core.model.MqvpnState
 import com.mqvpn.sdk.core.model.PathInfo
@@ -90,6 +91,30 @@ class DeriveTest {
             setOf(PathType.WIFI, PathType.CELLULAR), null,
         )
         assertEquals(listOf(false, true, false, false), v.map { it.connected })
+    }
+
+    private fun homeCards(paths: List<PathInfo>, sample: BandwidthSample?) =
+        pathCardViews(paths, setOf(PathType.WIFI, PathType.CELLULAR), sample).filter { it.available && it.connected }
+
+    @Test fun usingCountIsTheActiveConnectionsWhateverTheRate() {
+        val both = listOf(path("wifi-1"), path("cellular-2"))
+        // A camera upload: 17 Mbps up, next to nothing down on either connection.
+        val upload = BandwidthSample(
+            0, 300_000, 17_000_000,
+            mapOf("wifi-1" to 250_000L, "cellular-2" to 50_000L),
+            mapOf("wifi-1" to 15_300_000L, "cellular-2" to 1_700_000L),
+        )
+        assertEquals(2, usingCount(homeCards(both, upload)))
+        assertEquals(2, usingCount(homeCards(both, null))) // idle, or before the first sample
+    }
+
+    @Test fun usingCountLeavesOutAnIdleBackupAndCountsItAfterFailover() {
+        assertEquals(1, usingCount(homeCards(listOf(path("wifi-1"), path("cellular-2", 3)), null)))
+        // Wi-Fi degraded: only the standby backup is listed, and it carries the traffic.
+        val failedOver = homeCards(listOf(path("wifi-1", 2), path("cellular-2", 3)), null)
+        assertEquals(1, failedOver.size)
+        assertEquals(1, usingCount(failedOver))
+        assertEquals(0, usingCount(emptyList()))
     }
 
     private val wifiCell = setOf(PathType.WIFI, PathType.CELLULAR)

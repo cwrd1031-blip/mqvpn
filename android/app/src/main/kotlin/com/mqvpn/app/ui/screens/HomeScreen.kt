@@ -62,6 +62,7 @@ import com.mqvpn.app.ui.fmtMbps
 import com.mqvpn.app.ui.pathCardViews
 import com.mqvpn.app.ui.serverSchedulerLine
 import com.mqvpn.app.ui.statusView
+import com.mqvpn.app.ui.usingCount
 import com.mqvpn.app.ui.theme.LocalMqColors
 import com.mqvpn.app.ui.theme.MqColors
 import com.mqvpn.sdk.core.model.MqvpnState
@@ -136,7 +137,7 @@ fun HomeScreen(
     val last = history.samples.lastOrNull()
     // A backup path stays Standby even while it carries the traffic after a failover, so list it too.
     val cards = pathCardViews(paths, available, last).filter { it.available && it.connected }
-    val usingCount = cards.count { it.rateBps > 1_000_000 }
+    val using = usingCount(cards)
     val canConnect = draft?.isValid() == true && !addrInvalid
 
     Column(
@@ -201,7 +202,7 @@ fun HomeScreen(
             MqCard(Modifier.padding(top = 10.dp), PaddingValues14) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Using $usingCount of ${cards.size} connections", color = c.text, fontSize = 12.sp,
+                        Text("Using $using of ${cards.size} connections", color = c.text, fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text("Manage", color = c.accent, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onManage))
                     }

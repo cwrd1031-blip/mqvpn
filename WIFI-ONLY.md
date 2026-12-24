@@ -18,9 +18,15 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
   `server-release.yml`; `AcceptFec` is on by default, and downloads are not affected), or an official mqvpn 0.25.0
   server with `Scheduler = backup_fec` (there downloads no longer add up Wi-Fi and 4G, see `admin/README.md`). With any
   other server the app sends without it and says so under the switch.
+  Measured with a 17 Mbps upload: 18.2 Mbps on the network without it, 24.5 Mbps with it (a third more packets, each
+  14 bytes larger). To check it on the server, ask the control API for `get_all_fec_stats`: `fec_recover_cnt` goes
+  above 0 once a repair packet has rebuilt a lost or late packet (it can stay 0 on a single connection without loss).
+  `enable_fec` there only says whether the server itself sends FEC, so it stays 0 with `AcceptFec`.
   Since wifi17 it can be combined with "Smooth out packet order" and "Adjust packet size automatically": in wifi16 the
   first pair delivered about a quarter of the upload packets twice when the server had no `[Reorder]`, and the second
   could not connect to a server that hands out IPv6 addresses.
+- Home's "Using N of M connections" (wifi18) counts the connections that are Active, as the Paths tab shows them.
+  Before, it counted only connections downloading more than 1 Mbps, so it said 0 during an upload or while idle.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.
 - **Sign in with account** (wifi13, Setup and Settings → Server): for a server with mqvpn-admin (`admin/`). Type the
   server (domain or IP, e.g. `vpn.example.com` or `https://example.com/vpn`), the shared username and password, and a
