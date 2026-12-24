@@ -1,7 +1,7 @@
 # mqvpn Wi-Fi (VPN only on Wi-Fi)
 
 A build of the open-source mqvpn Android app (Apache-2.0, https://github.com/mqvpn/mqvpn,
-tag `v0.24.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with account** (for servers with mqvpn-admin, see below) and **Scan QR code** (import a connection link from its QR code; portrait camera screen with the zxing-cpp decoder bundled in the app, works without Google Play services; asks for the camera permission on first use).
+tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with account** (for servers with mqvpn-admin, see below) and **Scan QR code** (import a connection link from its QR code; portrait camera screen with the zxing-cpp decoder bundled in the app, works without Google Play services; asks for the camera permission on first use).
 
 - Quick Settings tile "mqvpn Wi-Fi": add it from the Quick Settings edit screen; a tap turns the VPN on/off with the saved server (opens the app if the VPN permission or server is missing).
 - Settings → Auto-connect → "Always-on VPN": shows whether Android's own Always-on VPN is set to this app (On/Off, Android 10+) and opens Android's VPN settings when tapped; only the user can switch it there. While it is on, the app switches "VPN only on Wi-Fi" off by itself.
