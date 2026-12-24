@@ -18,7 +18,7 @@ once through the server's control API (`[Control] Listen = 127.0.0.1:9090`).
 On an Ubuntu or Debian server, as root:
 
 ```sh
-curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.3/install-mqvpn.sh -o install-mqvpn.sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.4/install-mqvpn.sh -o install-mqvpn.sh
 sudo bash install-mqvpn.sh
 ```
 
@@ -33,6 +33,15 @@ sudo bash install-mqvpn.sh update        # newer mqvpn-admin, keeps everything
 sudo bash install-mqvpn.sh --from 5      # run again from step 5
 sudo bash install-mqvpn.sh --uninstall   # or --purge (also settings, backups, log)
 ```
+
+Running it again keeps what was changed on the Settings page of mqvpn-admin since
+(address, device sign-in, its user, approval, new devices per day), unless an
+option of that run sets the same thing. After `--uninstall` the next run installs
+everything again with the saved answers. The mqvpn packages are checked against
+the SHA256SUMS file of their release. A server package from this branch's
+`server-v...` releases (version with a `+`, it accepts the app's error
+correction) is not replaced by an official one, also not by `update`;
+`MQVPN_REPLACE_BUILD=1` allows it.
 
 The installer turns a global `[Auth] Key` of server.conf into the connection
 `master` (`mqvpn-admin adopt-key`): clients that use the old key keep working,
@@ -63,7 +72,12 @@ on the second connection, so a device can rebuild a lost packet by itself.
 - It covers downloads (server to device) only. Uploads follow the device's own
   setting.
 - Both ends must use `backup_fec`. A Linux client can (`Scheduler = backup_fec`);
-  the mqvpn Wi-Fi app cannot yet, so it gets no repair data.
+  the mqvpn Wi-Fi app cannot, so its downloads get no repair data.
+- The app has its own switch, "Error correction (FEC) on uploads" (since wifi16),
+  for what the phone sends. A server with this branch's packages (release
+  `server-v0.25.0-fec1`) accepts that with any scheduler, so this question can
+  stay at no. An official 0.25.0 server accepts it only with `backup_fec`, at the
+  cost described in the next point.
 - A device without it still connects, but its downloads no longer add up two
   connections, and the scheduler it asks for (the app's split choice) is not
   applied to downloads. In our test with two 30 Mbps links, downloads went from
@@ -115,7 +129,10 @@ from the VPN subnet to the public address are handed straight to this machine.
   certificate is served until the real one arrives.
 - `self`: self-signed certificate only.
 - `proxy`: plain HTTP on 127.0.0.1 behind a web server that does HTTPS;
-  `trust_proxy` takes the client address from `X-Forwarded-For`.
+  `trust_proxy` takes the client address from `X-Forwarded-For`. The web server
+  in front must set that header itself, as in the nginx example below: the
+  lockout after wrong passwords counts per address, and a header passed through
+  from the visitor would let them pick a new address for every try.
 
 ## Behind nginx (e.g. under /vpn)
 

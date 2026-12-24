@@ -10,7 +10,7 @@
 # Run it again after a failure: it continues at the step that failed.
 set -Eeuo pipefail
 
-ADMIN_VERSION="${ADMIN_VERSION:-0.1.3}"
+ADMIN_VERSION="${ADMIN_VERSION:-0.1.4}"
 MQVPN_VERSION="${MQVPN_VERSION:-0.25.0}"
 FORK_REPO="cwrd1031-blip/mqvpn"
 UPSTREAM_REPO="mqvpn/mqvpn"
@@ -58,7 +58,8 @@ answered in advance with an option; the others are asked.
                        this machine directly, not through the router (asked; default: yes)
   --fec | --no-fec     experimental: repair data for downloads (server scheduler backup_fec);
                        only for clients that use backup_fec too, slower downloads for all
-                       others (asked; default: no, or what server.conf already has)
+                       others (asked; default: no, or what server.conf already has). Not
+                       needed for the app's own error correction of uploads
   --port N             VPN port, UDP (default 443)
   --web-port N         web port, TCP (default 443)
   --behind-proxy       run the web page behind an existing web server (nginx)
@@ -199,9 +200,11 @@ ask_fec() {
     if [ -z "${FEC:-}" ]; then
         echo "  FEC (experimental) sends repair data along with downloads, so a device can rebuild"
         echo "  lost packets by itself. It works only for clients that use the scheduler backup_fec"
-        echo "  too; the mqvpn Wi-Fi app cannot do that yet. For all other devices it only has a"
-        echo "  cost: downloads no longer add up Wi-Fi and 4G, and the app's choice of how to split"
-        echo "  the traffic is ignored for downloads."
+        echo "  too. The mqvpn Wi-Fi app does not: its own \"Error correction\" switch protects what"
+        echo "  the phone sends, and a server package from this branch's server-v... releases accepts"
+        echo "  that without this setting. With this setting on, every device pays: downloads no"
+        echo "  longer add up Wi-Fi and 4G, and the app's choice of how to split the traffic is"
+        echo "  ignored for downloads."
     fi
     yesno FEC "Use FEC on the VPN?" "$def"
 }
@@ -295,6 +298,51 @@ ask_all() {
     fi
 }
 
+cfg_json() { # cfg_json KEY: the value of KEY in config.json as written there (a string keeps its quotes)
+    sed -n 's/^[[:space:]]*"'"$1"'":[[:space:]]*\(.*[^,[:space:]]\)[,[:space:]]*$/\1/p' "$ADMIN_CFG" | head -1
+}
+
+# The Settings page of mqvpn-admin can change the address, the sign-in switch,
+# its user, the approval switch and the daily limit after the install. On a
+# later run those values win over the saved answers, unless an option of this
+# run sets them. $1: the names of the answers given as options.
+adopt_web_settings() {
+    [ -f "$ADMIN_CFG" ] || return 0
+    local given=" $1 " v kept=""
+    if [[ "$given" != *" HOST "* ]]; then
+        v=$(cfg_json host); v=${v#\"}; v=${v%\"}
+        if valid_fqdn "$v" && [ "$v" != "${HOST:-}" ]; then
+            HOST=$v; kept="$kept address $v,"
+        elif valid_ipv4 "$v" && [ "$v" = "${PUBLIC_IP:-}" ] && [ -n "${HOST:-}" ]; then
+            HOST=; kept="$kept address $v (no domain),"
+        elif valid_ipv4 "$v" && [ "$v" != "${PUBLIC_IP:-}" ] && [ "$IP_GIVEN" = 0 ]; then
+            warn "The Settings page has the address $v, the installer knows ${HOST:-${PUBLIC_IP:-none}}. The installer's one is written again; to change the public address run with --ip $v."
+        fi
+    fi
+    if [[ "$given" != *" ENROLL "* ]]; then
+        v=$(cfg_json enroll_enabled)
+        if [ "$v" = false ] && [ "${ENROLL:-}" = yes ]; then
+            ENROLL=no; kept="$kept sign-in off,"
+        elif [ "$v" = true ] && [ "${ENROLL:-}" = no ] && [ "$(cfg_json enroll_hash)" != '""' ] && [ -n "$(cfg_json enroll_hash)" ]; then
+            ENROLL=yes; kept="$kept sign-in on,"
+        fi
+    fi
+    if [[ "$given" != *" ENROLL_USER "* ]]; then
+        v=$(cfg_json enroll_user); v=${v#\"}; v=${v%\"}
+        if valid_name "$v" && [ "$v" != "${ENROLL_USER:-}" ]; then ENROLL_USER=$v; kept="$kept sign-in user $v,"; fi
+    fi
+    if [[ "$given" != *" APPROVAL "* ]]; then
+        v=$(cfg_json require_approval)
+        if [ "$v" = true ] && [ "${APPROVAL:-}" != yes ]; then APPROVAL=yes; kept="$kept approval on,"; fi
+        if [ "$v" = false ] && [ "${APPROVAL:-}" = yes ]; then APPROVAL=no; kept="$kept approval off,"; fi
+    fi
+    if [[ "$given" != *" ENROLL_LIMIT "* ]]; then
+        v=$(cfg_json enroll_per_day)
+        if [[ "$v" =~ ^[0-9]{1,6}$ ]] && [ "$v" != "${ENROLL_LIMIT:-}" ]; then ENROLL_LIMIT=$v; kept="$kept $v new devices a day,"; fi
+    fi
+    if [ -n "$kept" ]; then ok "Changed on the Settings page since the last run, kept:${kept%,}."; fi
+}
+
 link_host() { if [ -n "$HOST" ]; then echo "$HOST"; else echo "$PUBLIC_IP"; fi; }
 web_url() {
     local h; h=$(link_host)
@@ -354,6 +402,13 @@ step_preflight() {
 
 arch() { case "$(uname -m)" in x86_64) echo amd64 ;; aarch64) echo arm64 ;; esac; }
 
+deb_checksum_ok() { # deb_checksum_ok SUMS NAME FILE: FILE has the SHA-256 that SUMS lists for NAME
+    local want got
+    want=$(awk -v f="$2" '$2==f || $2=="*"f {print $1}' "$1")
+    got=$(sha256sum "$3" | cut -d' ' -f1)
+    [ -n "$want" ] && [ "$want" = "$got" ]
+}
+
 step_mqvpn() {
     local have=""
     have=$(dpkg-query -W -f='${Version}' mqvpn-server 2>/dev/null || true)
@@ -365,11 +420,26 @@ step_mqvpn() {
         ok "mqvpn-server $have is up to date."
         return 0
     fi
-    local a tmp; a=$(arch); tmp=$(mktemp -d)
+    # A version with "+" is this branch's own build of the server (server-v... releases:
+    # it accepts the app's upload FEC). The official package would take that away.
+    if [[ "$have" == *+* ]] && [ "${MQVPN_REPLACE_BUILD:-0}" != 1 ]; then
+        warn "mqvpn-server $have is this branch's own build (it accepts the app's error correction). The official $MQVPN_VERSION does not, so $have stays. Install a newer server-v... release by hand, or run with MQVPN_REPLACE_BUILD=1 to take the official package."
+        return 0
+    fi
+    local a tmp f; a=$(arch); tmp=$(mktemp -d)
     local base="https://github.com/$UPSTREAM_REPO/releases/download/v$MQVPN_VERSION"
     say "Downloading mqvpn $MQVPN_VERSION ($a)..."
     curl -fsSL --retry 3 -o "$tmp/mqvpn.deb" "$base/mqvpn_${MQVPN_VERSION}_$a.deb" || die "Download failed: $base/mqvpn_${MQVPN_VERSION}_$a.deb"
     curl -fsSL --retry 3 -o "$tmp/mqvpn-server.deb" "$base/mqvpn-server_${MQVPN_VERSION}_$a.deb" || die "Download failed: mqvpn-server deb"
+    if curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
+        for f in mqvpn mqvpn-server; do
+            deb_checksum_ok "$tmp/SHA256SUMS" "${f}_${MQVPN_VERSION}_$a.deb" "$tmp/$f.deb" \
+                || die "Checksum mismatch for ${f}_${MQVPN_VERSION}_$a.deb."
+        done
+        ok "Checksums ok."
+    else
+        warn "mqvpn $MQVPN_VERSION has no SHA256SUMS file to check the packages against; installing them as downloaded."
+    fi
     say "Installing mqvpn $MQVPN_VERSION..."
     MQVPN_PORT=$VPN_PORT MQVPN_SUBNET=$SUBNET DEBIAN_FRONTEND=noninteractive \
         apt-get install -y -qq "$tmp/mqvpn.deb" "$tmp/mqvpn-server.deb" >/dev/null \
@@ -890,6 +960,9 @@ uninstall() {
         rm -f "$DIRECT_BIN" "$DIRECT_UNIT" "$DIRECT_CONF"
     fi
     systemctl daemon-reload 2>/dev/null || true
+    # The steps are no longer done: a later install must run them again. The
+    # answers stay, so that it asks nothing twice.
+    rm -f "$DONE"
     if [ "${1:-}" = purge ]; then
         rm -rf "$ADMIN_ETC" "$ADMIN_DATA" "$STATE_DIR" "$INFO_FILE"
         ok "mqvpn-admin and its settings, backups and log are removed."
@@ -991,8 +1064,13 @@ if [ "$CMD" = update ]; then
 fi
 
 if [ -f "$ANSWERS" ]; then
+    GIVEN=""
+    for v in HOST ENROLL ENROLL_USER APPROVAL ENROLL_LIMIT; do
+        if [ -n "${!v+x}" ]; then GIVEN="$GIVEN $v"; fi
+    done
     load_answers
     say "Found the answers of an earlier run."
+    adopt_web_settings "$GIVEN"
     # The public address may have been changed since with "mqvpn-direct apply".
     if [ "$IP_GIVEN" = 0 ] && [ -f "$DIRECT_CONF" ]; then
         PUBLIC_IP=$(sed -n 's/^PUBLIC_IP=//p' "$DIRECT_CONF")
@@ -1014,6 +1092,7 @@ else
     ask_all
 fi
 FEC_DONE=
+[[ "${ENROLL_LIMIT:-0}" =~ ^[0-9]{1,6}$ ]] || die "--enroll-limit needs a number (0 = no limit)."
 review
 yesno CONTINUE "Proceed with installation?" y
 [ "$CONTINUE" = yes ] || die "Stopped. Nothing was changed."
