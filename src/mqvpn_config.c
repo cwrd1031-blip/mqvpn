@@ -99,6 +99,7 @@ mqvpn_config_new(void)
     cfg->log_level = MQVPN_LOG_INFO;
     cfg->multipath = 1;
     cfg->redundant_dedup = 1;
+    cfg->accept_fec = 1;
     cfg->reconnect_enable = MQVPN_RECONNECT_DEFAULT;
     cfg->reconnect_interval_sec = MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
     cfg->max_clients = MQVPN_MAX_CLIENTS_DEFAULT;
@@ -360,6 +361,12 @@ mqvpn_config_load_json(mqvpn_config_t *cfg, const char *json_text)
     v = yyjson_obj_get(root, "redundant_dedup");
     if (yyjson_is_bool(v)) cfg->redundant_dedup = yyjson_get_bool(v);
 
+    v = yyjson_obj_get(root, "send_fec");
+    if (yyjson_is_bool(v)) cfg->send_fec = yyjson_get_bool(v);
+
+    v = yyjson_obj_get(root, "accept_fec");
+    if (yyjson_is_bool(v)) cfg->accept_fec = yyjson_get_bool(v);
+
     /* The list is validated whenever the key is present, regardless of
      * "redundant"; a decoded length that fills rp[] counts as too long. */
     v = yyjson_obj_get(root, "redundant_ports");
@@ -511,6 +518,22 @@ mqvpn_config_set_redundant_dedup(mqvpn_config_t *cfg, int enabled)
 {
     if (!cfg) return MQVPN_ERR_INVALID_ARG;
     cfg->redundant_dedup = enabled ? 1 : 0;
+    return MQVPN_OK;
+}
+
+int
+mqvpn_config_set_send_fec(mqvpn_config_t *cfg, int enabled)
+{
+    if (!cfg) return MQVPN_ERR_INVALID_ARG;
+    cfg->send_fec = enabled ? 1 : 0;
+    return MQVPN_OK;
+}
+
+int
+mqvpn_config_set_accept_fec(mqvpn_config_t *cfg, int enabled)
+{
+    if (!cfg) return MQVPN_ERR_INVALID_ARG;
+    cfg->accept_fec = enabled ? 1 : 0;
     return MQVPN_OK;
 }
 

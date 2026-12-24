@@ -89,17 +89,17 @@ class MqvpnTunnelTest {
     }
 
     @Test
-    fun `decodeNegotiated of an invalid result is unknown for both`() {
-        assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(0, 0, 0)))
-        assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(1, 1)))
+    fun `decodeNegotiated of an invalid result is unknown for all`() {
+        assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(0, 0, 0, 0)))
+        assertEquals(Negotiated(null, null), decodeNegotiated(intArrayOf(1, 1, 1)))
     }
 
     @Test
-    fun `decodeNegotiated maps mqvpn_neg_t in the order valid, reorder, hybrid`() {
+    fun `decodeNegotiated maps mqvpn_neg_t in the order valid, reorder, hybrid, fec`() {
         assertEquals(
-            Negotiated(Negotiation.REFUSED, Negotiation.ON),
-            decodeNegotiated(intArrayOf(1, 2, 1)),
+            Negotiated(Negotiation.REFUSED, Negotiation.ON, Negotiation.OFF),
+            decodeNegotiated(intArrayOf(1, 2, 1, 0)),
         )
-        assertEquals(Negotiated(Negotiation.ON, null), decodeNegotiated(intArrayOf(1, 1, 3)))
+        assertEquals(Negotiated(Negotiation.ON, null, Negotiation.REFUSED), decodeNegotiated(intArrayOf(1, 1, 3, 2)))
     }
 }

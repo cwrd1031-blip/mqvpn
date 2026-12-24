@@ -101,6 +101,13 @@ data class MqvpnConfig(
      * store and the certificate's names are not consulted. Cannot be combined with [insecure].
      */
     val serverPin: String? = null,
+    /**
+     * Send one repair packet for every three, so the server can rebuild a
+     * single lost one; about a third more upload data. Works with any
+     * [scheduler], not with [redundantEnabled], and only if the server accepts
+     * it ([Negotiated.fec]). Downloads are not affected.
+     */
+    val sendFec: Boolean = false,
 ) : Parcelable {
 
     @Serializable

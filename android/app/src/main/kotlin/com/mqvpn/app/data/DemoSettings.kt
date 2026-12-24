@@ -42,6 +42,8 @@ data class DemoSettings(
     val dnsServers: String = "",
     /** How fast each connection sends. BBR uploads several times faster than BBR2 on phones; [redundantEnabled] always uses BBR. */
     val congestionControl: String = MqvpnConfig.CongestionControl.BBR.name,
+    /** Error correction on uploads; kept while [redundantEnabled], which does not use it. */
+    val sendFec: Boolean = false,
 ) {
     enum class SchedulerChoice { DEFAULT, MIN_RTT, WLB, FAILOVER }
 
@@ -113,6 +115,7 @@ data class DemoSettings(
             hybridTcpMode = hybridTcpModeEnum(),
             bluetoothPathEnabled = bluetoothPathEnabled,
             pmtud = pmtud,
+            sendFec = sendFec && !redundantEnabled,
             wifiPathEnabled = pathWifi,
             cellularPathEnabled = pathCellular,
             ethernetPathEnabled = pathEthernet,

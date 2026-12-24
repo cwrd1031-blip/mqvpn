@@ -1482,6 +1482,26 @@ cb_h3_conn_close(xqc_h3_conn_t *h3_conn, const xqc_cid_t *cid, void *user_data)
     return 0;
 }
 
+/* ─── Upload FEC (send_fec) ─── */
+
+/* Redundant mode already sends every packet more than once. */
+static int
+cli_fec_requested(const mqvpn_client_t *c)
+{
+    return c->config.send_fec && !c->config.redundant;
+}
+
+/* The handshake settled on a scheme for what this end sends. */
+static int
+cli_fec_active(const cli_conn_t *conn)
+{
+    const mqvpn_client_t *c = conn->client;
+    if (!cli_fec_requested(c) || !c->engine) return 0;
+    xqc_conn_stats_t st = xqc_conn_get_stats(c->engine, &conn->cid);
+    free(st.paths_info);
+    return st.enable_fec;
+}
+
 /* ─── MASQUE tunnel start ─── */
 
 /* Append `authorization: Bearer <auth_key>` when configured. auth_buf is
@@ -1560,9 +1580,21 @@ cli_masque_start_tunnel(cli_conn_t *conn)
         hdrs[hdr_count].flags = 0;
         hdr_count++;
     }
-    /* Advertise dedup only when this client sends redundant copies. */
+    if (cli_fec_requested(c)) {
+        if (cli_fec_active(conn))
+            LOG_I(c, "fec: on for what this client sends");
+        else
+            LOG_W(c, "fec: the server does not accept it; sending without");
+    }
+    /* Advertise dedup only when this client sends redundant copies, or FEC: a
+     * packet the server rebuilt can still arrive over a slower path. Reorder
+     * drops such late duplicates itself, and its header leaves no room for
+     * both. */
+    conn->tx.dedup_all =
+        c->config.reorder.mode == MQVPN_REORDER_OFF && cli_fec_active(conn);
     conn->dedup_advertised =
-        c->config.redundant && c->config.redundant_dedup && conn->tx.redundant_tx != NULL;
+        c->config.redundant_dedup &&
+        (conn->tx.dedup_all || (c->config.redundant && conn->tx.redundant_tx != NULL));
     if (conn->dedup_advertised) {
         hdrs[hdr_count].name =
             (struct iovec){.iov_base = MQVPN_DEDUP_HDR_NAME,
@@ -3060,7 +3092,9 @@ cli_start_connection(mqvpn_client_t *c)
         .path_mtu = c->config.path_mtu,
         .pmtud = c->config.pmtud != 0,
         .reorder = c->config.reorder.mode != MQVPN_REORDER_OFF,
-        .dedup = c->config.redundant && c->config.redundant_dedup,
+        .dedup =
+            (c->config.redundant || cli_fec_requested(c)) && c->config.redundant_dedup,
+        .fec = cli_fec_requested(c) != 0,
         .recv_rate_bytes_per_sec = c->config.recv_rate_limit,
         .reinjection = c->config.reinjection,
         .reinj_srtt_factor_pct = c->config.reinj_srtt_factor_pct,
@@ -3885,6 +3919,7 @@ cli_conn_init_tx(cli_conn_t *conn)
     mqvpn_client_t *c = conn->client;
     mqvpn_dgram_tx_init(&conn->tx, &cli_tx_ops, conn, &c->dgram_sent, c->config.scheduler,
                         c->config.reorder.mode, /*dec_ttl=*/0);
+    conn->tx.fec = cli_fec_requested(c);
 }
 
 /* Lane decision: hybrid classification, then the reorder STAMP/RAW/DROP_MTU
@@ -4004,9 +4039,13 @@ tun_decide_lane(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t 
         rv = mqvpn_rgate_decide(NULL, 0, MQVPN_REORDER_OFF, pkt, len, client_now_us(c),
                                 budget, peek, &ptb_mtu);
     } else {
+        /* with FEC every packet carries the dedup header (reorder is off) */
+        uint32_t budget = (uint32_t)udp_mss;
+        if (conn->tx.dedup_all && cli_dedup_on(conn) && budget > 0)
+            budget = budget > MQVPN_DEDUP_HDR_LEN ? budget - MQVPN_DEDUP_HDR_LEN : 1;
         rv = mqvpn_rgate_decide(conn->tx.reorder_tx, conn->tx.peer_reorder_supported,
                                 c->config.reorder.mode, pkt, len, client_now_us(c),
-                                (uint32_t)udp_mss, peek, &ptb_mtu);
+                                budget, peek, &ptb_mtu);
     }
     *do_stamp = (rv == MQVPN_RGATE_STAMP);
     if (rv == MQVPN_RGATE_DROP_REORDER_MTU || rv == MQVPN_RGATE_DROP_RAW_MTU) {
@@ -4476,6 +4515,8 @@ mqvpn_client_get_negotiated(const mqvpn_client_t *c, mqvpn_negotiated_t *out)
     out->valid = 1;
     if (mqvpn_reorder_should_advertise(c->config.reorder.mode, conn->reorder_rx))
         out->reorder = conn->tx.peer_reorder_supported ? MQVPN_NEG_ON : MQVPN_NEG_REFUSED;
+    if (cli_fec_requested(c))
+        out->fec = cli_fec_active(conn) ? MQVPN_NEG_ON : MQVPN_NEG_REFUSED;
 #ifdef MQVPN_HYBRID_TCP_LANE_ENABLED
     if (conn->tcp_lane)
         out->hybrid = conn->tcp_lane_refused ? MQVPN_NEG_REFUSED : MQVPN_NEG_ON;

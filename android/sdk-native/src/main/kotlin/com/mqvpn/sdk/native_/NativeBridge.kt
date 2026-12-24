@@ -88,6 +88,9 @@ object NativeBridge {
     /** mqvpn_config_set_pmtud(cfg, enable) */
     external fun configSetPmtud(cfg: Long, enable: Boolean): Int
 
+    /** mqvpn_config_set_send_fec(cfg, enable) */
+    external fun configSetSendFec(cfg: Long, enable: Boolean): Int
+
     /** mqvpn_config_set_reorder_enabled(cfg, mode: 0=OFF, 1=ON) */
     external fun configSetReorderEnabled(cfg: Long, mode: Int): Int
 
@@ -111,8 +114,8 @@ object NativeBridge {
     external fun getReorderStats(client: Long): LongArray?
 
     /**
-     * mqvpn_client_get_negotiated(client) → IntArray: [valid, reorder, hybrid];
-     * reorder and hybrid are mqvpn_neg_t (0 OFF, 1 ON, 2 REFUSED).
+     * mqvpn_client_get_negotiated(client) → IntArray: [valid, reorder, hybrid, fec];
+     * all but valid are mqvpn_neg_t (0 OFF, 1 ON, 2 REFUSED).
      */
     external fun getNegotiated(client: Long): IntArray?
 

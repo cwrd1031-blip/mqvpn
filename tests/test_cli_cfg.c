@@ -46,10 +46,12 @@ static const char *const client_only[] = {
     "client_mgmt_endpoint",
     "client_mgmt_socket_mode",
     "client_mgmt_socket_group",
+    "send_fec",
 };
 static const char *const server_only[] = {
-    "listen",   "subnet",      "subnet6",        "cert_file",
-    "key_file", "max_clients", "control_listen", "allow_client_scheduler",
+    "listen",     "subnet",      "subnet6",        "cert_file",
+    "key_file",   "max_clients", "control_listen", "allow_client_scheduler",
+    "accept_fec",
 };
 
 /* String keys whose value has a syntax; any other string key gets "other". */
@@ -123,6 +125,7 @@ static const struct field client_fields[] = {
     CN(reinj_deadline_lower_bound_ms),
     CN(redundant),
     CN(redundant_dedup),
+    CN(send_fec),
     CN(redundant_ports),
     CN(n_redundant_ports),
     CN(reorder),
@@ -162,6 +165,7 @@ static const struct field server_fields[] = {
     SN(reinj_hard_deadline_ms),
     SN(reinj_deadline_lower_bound_ms),
     SN(redundant_dedup),
+    SN(accept_fec),
     SN(reorder),
     SN(hybrid),
     SN(udp_gso),

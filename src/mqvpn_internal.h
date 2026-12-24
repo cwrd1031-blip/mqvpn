@@ -117,6 +117,8 @@ struct mqvpn_config_s {
     /* Redundant mode (client only); empty port list = all UDP. */
     int redundant;
     int redundant_dedup; /* both roles; default 1 */
+    int send_fec;        /* client: FEC on what it sends; default 0 */
+    int accept_fec;      /* server: decode a client's FEC; default 1 */
     uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS];
     int n_redundant_ports;
 

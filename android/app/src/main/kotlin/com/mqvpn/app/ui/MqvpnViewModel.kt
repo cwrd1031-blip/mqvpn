@@ -12,6 +12,7 @@ import com.mqvpn.app.service.MyVpnService
 import com.mqvpn.sdk.core.MqvpnManager
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiated
 import com.mqvpn.sdk.core.model.PathInfo
 import com.mqvpn.sdk.core.model.ReorderStats
 import com.mqvpn.sdk.core.model.VpnStats
@@ -55,6 +56,9 @@ class MqvpnViewModel(
 
     private val _events = MutableStateFlow<List<LogEvent>>(emptyList())
     val events: StateFlow<List<LogEvent>> = _events.asStateFlow()
+
+    /** What the server took on the current connection. */
+    val negotiated: StateFlow<Negotiated> = manager.negotiated
 
     private val _connectPending = MutableStateFlow(false)
     val connectPending: StateFlow<Boolean> = _connectPending.asStateFlow()

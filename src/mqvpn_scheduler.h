@@ -31,6 +31,9 @@
 #  define MQVPN_FEC_SCHEME     XQC_XOR_CODE
 #  define MQVPN_FEC_CODE_RATE  0.1f /* repair-to-source ratio (xquic semantic) */
 #  define MQVPN_FEC_BLOCK_SIZE 3    /* max source symbols per FEC block */
+/* packets the decoder keeps, xquic's maximum: a block's packets may come over
+ * paths of different latency */
+#  define MQVPN_FEC_WINDOW_SIZE 96
 #endif
 
 /* Apply scheduler-specific xquic conn settings (callback + FEC params). */

@@ -224,6 +224,7 @@ class MqvpnTunnel internal constructor(
             NativeBridge.configSetKillswitchHint(cfg, config.killSwitch)
             NativeBridge.configSetPathMtu(cfg, config.pathMtu)
             NativeBridge.configSetPmtud(cfg, config.pmtud)
+            NativeBridge.configSetSendFec(cfg, config.sendFec)
             NativeBridge.configSetHybridEnabled(cfg, config.hybridEnabled)
             NativeBridge.configSetHybridTcpMode(cfg, config.hybridTcpMode.native)
             NativeBridge.configSetAndroidClock(cfg)
@@ -252,8 +253,12 @@ internal fun decodeReorderStats(a: LongArray): ReorderStats {
     return ReorderStats(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a.copyOfRange(7, 19).toList())
 }
 
-/** Native layout: [valid, reorder, hybrid]; the last two are mqvpn_neg_t values. */
+/** Native layout: [valid, reorder, hybrid, fec]; all but valid are mqvpn_neg_t values. */
 internal fun decodeNegotiated(raw: IntArray): Negotiated {
-    if (raw.size < 3 || raw[0] == 0) return Negotiated()
-    return Negotiated(Negotiation.entries.getOrNull(raw[1]), Negotiation.entries.getOrNull(raw[2]))
+    if (raw.size < 4 || raw[0] == 0) return Negotiated()
+    return Negotiated(
+        Negotiation.entries.getOrNull(raw[1]),
+        Negotiation.entries.getOrNull(raw[2]),
+        Negotiation.entries.getOrNull(raw[3]),
+    )
 }

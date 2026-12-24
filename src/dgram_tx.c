@@ -60,6 +60,13 @@ tx_fq_waiting(const mqvpn_dgram_tx_t *tx)
     return tx->dgram_fq && !mqvpn_dgram_fq_empty(tx->dgram_fq);
 }
 
+static xqc_data_qos_level_t
+tx_qos_level(const mqvpn_dgram_tx_t *tx)
+{
+    /* the level mqvpn_dgram_qos_level gives backup_fec for the same reason */
+    return tx->fec ? XQC_DATA_QOS_NORMAL : mqvpn_dgram_qos_level(tx->sched);
+}
+
 /* One xquic datagram send. path_id UINT64_MAX = the ordinary scheduled send
  * (with the flow-hash hint), anything else pins the copy to that xquic path.
  * tx->test_send (tests only) replaces both. */
@@ -70,11 +77,10 @@ tx_xqc_send(mqvpn_dgram_tx_t *tx, const uint8_t *buf, size_t n, uint64_t *dgram_
     if (tx->test_send) return tx->test_send(tx->test_send_ud, path_id, buf, n, dgram_id);
     if (path_id != UINT64_MAX)
         return xqc_h3_ext_datagram_send_on_path(tx->h3_conn, (void *)buf, n, dgram_id,
-                                                mqvpn_dgram_qos_level(tx->sched),
-                                                path_id);
+                                                tx_qos_level(tx), path_id);
     xqc_conn_set_dgram_flow_hash(xqc_h3_conn_get_xqc_conn(tx->h3_conn), flow_hash);
     return xqc_h3_ext_datagram_send(tx->h3_conn, (void *)buf, n, dgram_id,
-                                    mqvpn_dgram_qos_level(tx->sched));
+                                    tx_qos_level(tx));
 }
 
 /* A queued frame carrying the dedup header leaves the queue. While dedup is
@@ -228,8 +234,8 @@ mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
                     mqvpn_reorder_tx_peek_t *stamp, int redundant, uint64_t now)
 {
     /* With a stamp, the reorder header goes between the MASQUE header
-     * (Context ID 2) and the inner IP packet; a redundant copy with dedup
-     * carries the dedup header there instead (ID 4); otherwise the bare
+     * (Context ID 2) and the inner IP packet; a redundant copy or FEC-protected
+     * packet with dedup carries the dedup header there instead (ID 4); otherwise the bare
      * packet is framed (ID 0). */
     if (stamp && len > PACKET_BUF_SIZE) return MQVPN_ERR_INVALID_ARG;
 
@@ -240,7 +246,7 @@ mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
      * frame (each path, the single fallback send), peeked here and taken once
      * a send is accepted. A frame that waits in the queue takes it at the
      * exit (tx_fq_send). */
-    const int dedup = redundant && tx->dedup_on;
+    const int dedup = (redundant || (tx->dedup_all && !stamp)) && tx->dedup_on;
     uint8_t dedup_hdr[MQVPN_DEDUP_HDR_LEN];
     uint64_t ctx = MQVPN_CTX_IP;
     const uint8_t *ext = NULL;

@@ -68,6 +68,7 @@ import com.mqvpn.app.wifi.WifiAutoSection
 import com.mqvpn.sdk.core.MqvpnSdk
 import com.mqvpn.sdk.core.model.MqvpnConfig
 import com.mqvpn.sdk.core.model.MqvpnState
+import com.mqvpn.sdk.core.model.Negotiation
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,6 +92,7 @@ fun SettingsScreen(
     val editable by settingsVm.isEditable.collectAsStateWithLifecycle()
     val state by vm.vpnState.collectAsStateWithLifecycle()
     val events by vm.events.collectAsStateWithLifecycle()
+    val negotiated by vm.negotiated.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val s = draft ?: return
 
@@ -245,6 +247,16 @@ fun SettingsScreen(
                         if (s.redundantEnabled) Text("Redundant always uses BBR", color = c.t2, fontSize = 11.sp, modifier = Modifier.padding(start = 26.dp))
                     }
                     Hairline()
+                    // Redundant ignores the saved choice (DemoSettings.toMqvpnConfig), so show what is really used.
+                    ToggleRow(
+                        "Error correction (FEC) on uploads",
+                        if (s.redundantEnabled) "Not used with Redundant, which already sends every packet more than once"
+                        else "Lets the server rebuild lost packets, for example in live video. Uses about a third more upload data. The server must support it.",
+                        s.sendFec && !s.redundantEnabled, editable && !s.redundantEnabled, last = false,
+                    ) { v -> settingsVm.update { it.copy(sendFec = v) } }
+                    fecNote(negotiated.fec)?.let { (text, ok) ->
+                        Text(text, color = if (ok) c.t2 else c.orange, fontSize = 11.sp, modifier = Modifier.padding(vertical = 6.dp))
+                    }
                     ToggleRow(
                         "Smooth out packet order",
                         "Re-order packets that arrive mixed-up across connections" +
@@ -319,6 +331,13 @@ fun SettingsScreen(
             color = c.t2, fontSize = 10.5.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
         )
     }
+}
+
+/** Text and whether FEC is in use; null when there is nothing to say (off, or no connection). */
+internal fun fecNote(fec: Negotiation?): Pair<String, Boolean>? = when (fec) {
+    Negotiation.ON -> "✓ error correction accepted by the server" to true
+    Negotiation.REFUSED -> "This server does not support error correction; sending without it" to false
+    else -> null
 }
 
 private val SPLIT_OPTIONS = listOf(

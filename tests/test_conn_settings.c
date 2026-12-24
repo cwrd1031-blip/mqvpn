@@ -644,10 +644,54 @@ test_bbr2_flag_opt_outs(void)
     return 0;
 }
 
+/* fec: the client encodes, the server decodes; neither scheduler nor the
+ * server's sending changes, and backup_fec keeps its own settings. */
+static int
+test_upload_fec(void)
+{
+#if defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR)
+    xqc_conn_settings_t cs;
+    mqvpn_conn_settings_input_t in = {
+        .is_server = false,
+        .enable_multipath = true,
+        .scheduler = MQVPN_SCHED_WLB,
+    };
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.enable_encode_fec, 0);
+    ASSERT_EQ(cs.enable_decode_fec, 0);
+
+    in.fec = true;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.enable_encode_fec, 1);
+    ASSERT_EQ(cs.enable_decode_fec, 0);
+    ASSERT_EQ(cs.fec_params.fec_encoder_schemes_num, 1);
+    ASSERT_EQ(cs.fec_params.fec_encoder_schemes[0], XQC_XOR_CODE);
+    /* 0 makes xquic's encoder refuse every packet */
+    ASSERT_EQ(cs.fec_params.fec_max_window_size, 96);
+    ASSERT_PTR_EQ(cs.scheduler_callback.xqc_scheduler_get_path,
+                  xqc_wlb_scheduler_cb.xqc_scheduler_get_path);
+
+    in.is_server = true;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.enable_encode_fec, 0);
+    ASSERT_EQ(cs.enable_decode_fec, 1);
+    ASSERT_EQ(cs.fec_params.fec_decoder_schemes_num, 1);
+    ASSERT_EQ(cs.fec_params.fec_decoder_schemes[0], XQC_XOR_CODE);
+
+    in.scheduler = MQVPN_SCHED_BACKUP_FEC;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.enable_encode_fec, 1);
+    ASSERT_EQ(cs.enable_decode_fec, 1);
+    ASSERT_EQ(cs.fec_params.fec_mp_mode, XQC_FEC_MP_USE_STB);
+#endif
+    return 0;
+}
+
 int
 main(void)
 {
     int failed = 0;
+    failed += test_upload_fec();
     failed += test_asymmetry_server_vs_client();
     failed += test_defer_flush_tracks_batch_registration();
     failed += test_propagation_scheduler();

@@ -2979,6 +2979,8 @@ test_ini_json_scalar_parity(void)
                       "ReinjectionDeadlineLowerBoundMs = 10\n"
                       "Redundant = true\n"
                       "RedundantDedup = false\n"
+                      "SendFec = true\n"
+                      "AcceptFec = false\n"
                       "Bbr2FastConvergence = false\n"
                       "Bbr2RttvarCompensation = false\n"
                       "[Reorder]\n"
@@ -3050,6 +3052,8 @@ test_ini_json_scalar_parity(void)
                        "\"reinjection_deadline_lower_bound_ms\":10,"
                        "\"redundant\":true,"
                        "\"redundant_dedup\":false,"
+                       "\"send_fec\":true,"
+                       "\"accept_fec\":false,"
                        "\"bbr2_fast_convergence\":false,"
                        "\"bbr2_rttvar_compensation\":false,"
                        "\"reorder\":{"
@@ -3122,6 +3126,10 @@ test_ini_json_scalar_parity(void)
     ASSERT_EQ_INT(b.redundant, 1, "parity json redundant");
     ASSERT_EQ_INT(a.redundant_dedup, 0, "parity ini redundant_dedup");
     ASSERT_EQ_INT(b.redundant_dedup, 0, "parity json redundant_dedup");
+    ASSERT_EQ_INT(a.send_fec, 1, "parity ini send_fec");
+    ASSERT_EQ_INT(b.send_fec, 1, "parity json send_fec");
+    ASSERT_EQ_INT(a.accept_fec, 0, "parity ini accept_fec");
+    ASSERT_EQ_INT(b.accept_fec, 0, "parity json accept_fec");
     ASSERT_EQ_STR(a.auth_key, b.auth_key, "parity auth_key");
     ASSERT_EQ_STR(a.server_auth_key, b.server_auth_key, "parity server_auth_key");
     ASSERT_EQ_INT(a.reorder.mode, b.reorder.mode, "parity reorder mode");

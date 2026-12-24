@@ -75,6 +75,12 @@ typedef struct mqvpn_dgram_tx_s {
     int dedup_on;
     uint32_t dedup_next_seq;
 
+    /* Client-to-server FEC. fec: datagrams are sent at the QoS level xquic
+     * protects. dedup_all: every unstamped packet carries the dedup number,
+     * because a packet the server rebuilt may still arrive afterwards. */
+    int fec;
+    int dedup_all;
+
     /* Datagrams xquic could not take yet, one FIFO per flow (dgram_fq.h);
      * NULL: mqvpn_dgram_tx_send returns MQVPN_ERR_AGAIN instead. */
     mqvpn_dgram_fq_t *dgram_fq;

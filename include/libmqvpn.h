@@ -682,6 +682,16 @@ MQVPN_API int mqvpn_config_set_redundant(mqvpn_config_t *cfg, int enabled,
  * server forwards only the first copy of each packet. Returns
  * MQVPN_ERR_INVALID_ARG for a NULL cfg. */
 MQVPN_API int mqvpn_config_set_redundant_dedup(mqvpn_config_t *cfg, int enabled);
+
+/* FEC for the client-to-server direction, with any scheduler. send_fec
+ * (client, default off): tunneled packets are sent with one repair packet
+ * every three, so the server can rebuild a single lost one; about a third
+ * more upload data. Ignored in redundant mode, and without effect unless the
+ * server accepts it. accept_fec (server, default on): decode such packets;
+ * the server's own sending does not change. Both need a build with
+ * XQC_ENABLE_FEC and XQC_ENABLE_XOR. */
+MQVPN_API int mqvpn_config_set_send_fec(mqvpn_config_t *cfg, int enabled);
+MQVPN_API int mqvpn_config_set_accept_fec(mqvpn_config_t *cfg, int enabled);
 MQVPN_API int mqvpn_config_set_log_level(mqvpn_config_t *cfg, mqvpn_log_level_t level);
 MQVPN_API int mqvpn_config_set_multipath(mqvpn_config_t *cfg, int enable);
 MQVPN_API int mqvpn_config_set_reconnect(mqvpn_config_t *cfg, int enable,

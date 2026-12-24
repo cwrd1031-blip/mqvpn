@@ -2388,6 +2388,7 @@ mqvpn_server_new(const mqvpn_config_t *cfg, const mqvpn_server_callbacks_t *cbs,
         .pmtud = cfg->pmtud != 0,
         .reorder = cfg->reorder.mode != MQVPN_REORDER_OFF,
         /* recv_rate_bytes_per_sec: client only, left 0 */
+        .fec = cfg->accept_fec != 0,
         .reinjection = cfg->reinjection,
         .reinj_srtt_factor_pct = cfg->reinj_srtt_factor_pct,
         .reinj_hard_deadline_ms = cfg->reinj_hard_deadline_ms,

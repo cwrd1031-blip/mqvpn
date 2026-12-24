@@ -75,7 +75,8 @@ typedef struct {
     bool dedup;
     uint64_t recv_rate_bytes_per_sec; /* 0 = no cap. Client only: ignored
         for servers (a server cap would throttle client uplink). */
-    mqvpn_reinjection_t reinjection;  /* MQVPN_REINJ_OFF = feature disabled */
+    bool fec; /* client: encode what it sends; server: decode a client's FEC */
+    mqvpn_reinjection_t reinjection; /* MQVPN_REINJ_OFF = feature disabled */
     /* reinj_srtt_factor_pct / reinj_hard_deadline_ms /
      * reinj_deadline_lower_bound_ms: deadline mode only; 0 = default
      * (110 / 500 / 20). The config layer validates them to [100,1000] /

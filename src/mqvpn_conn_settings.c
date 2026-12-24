@@ -67,6 +67,35 @@ mqvpn_apply_scheduler(xqc_conn_settings_t *cs, mqvpn_scheduler_t sched)
     }
 }
 
+/* Client-to-server FEC next to any scheduler: the client encodes, the server
+ * decodes, so the server's own sending stays as its scheduler has it. Under
+ * backup_fec both ends already do both. fec_mp_mode stays at the default:
+ * repair packets go where the scheduler puts them. */
+static void
+mqvpn_apply_upload_fec(xqc_conn_settings_t *cs, bool is_server)
+{
+#if defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR)
+    if (cs->enable_encode_fec) return; /* backup_fec */
+    if (is_server) {
+        cs->enable_decode_fec = 1;
+        cs->fec_params.fec_decoder_schemes_num = 1;
+        cs->fec_params.fec_decoder_schemes[0] = MQVPN_FEC_SCHEME;
+    } else {
+        cs->enable_encode_fec = 1;
+        cs->fec_params.fec_encoder_schemes_num = 1;
+        cs->fec_params.fec_encoder_schemes[0] = MQVPN_FEC_SCHEME;
+    }
+    cs->fec_params.fec_code_rate = MQVPN_FEC_CODE_RATE;
+    cs->fec_params.fec_max_symbol_num_per_block = MQVPN_FEC_BLOCK_SIZE;
+    /* xquic fills in its default only when decoding is on, and the encoder
+     * refuses a window of 0. */
+    cs->fec_params.fec_max_window_size = MQVPN_FEC_WINDOW_SIZE;
+#else
+    (void)cs;
+    (void)is_server;
+#endif
+}
+
 /* Wires the stock xquic reinjection ctls. Scheduler and reinjection are
  * independent, so this never touches scheduler_callback, and xquic's
  * datagram_redundancy switch is not used because it overrides the scheduler. */
@@ -256,6 +285,7 @@ mqvpn_build_conn_settings(const mqvpn_conn_settings_input_t *in, xqc_conn_settin
 
     /* --- scheduler / FEC params --- */
     mqvpn_apply_scheduler(out, in->scheduler);
+    if (in->fec) mqvpn_apply_upload_fec(out, in->is_server);
 
     /* --- reinjection --- */
     mqvpn_apply_reinjection(in, out);

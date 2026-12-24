@@ -807,6 +807,15 @@ JNI_FN(configSetPmtud)(JNIEnv *env, jobject thiz, jlong cfg, jboolean enable)
     return mqvpn_config_set_pmtud((mqvpn_config_t *)(intptr_t)cfg, enable ? 1 : 0);
 }
 
+/* configSetSendFec(cfg, enable) → int */
+JNIEXPORT jint JNICALL
+JNI_FN(configSetSendFec)(JNIEnv *env, jobject thiz, jlong cfg, jboolean enable)
+{
+    (void)env;
+    (void)thiz;
+    return mqvpn_config_set_send_fec((mqvpn_config_t *)(intptr_t)cfg, enable ? 1 : 0);
+}
+
 /* configSetReorderEnabled(cfg, mode) → int */
 JNIEXPORT jint JNICALL
 JNI_FN(configSetReorderEnabled)(JNIEnv *env, jobject thiz, jlong cfg, jint mode)
@@ -1446,8 +1455,8 @@ JNI_FN(getReorderStats)(JNIEnv *env, jobject thiz, jlong client)
 }
 
 /*
- * getNegotiated(client) → IntArray: [valid, reorder, hybrid]
- * (reorder and hybrid are mqvpn_neg_t values)
+ * getNegotiated(client) → IntArray: [valid, reorder, hybrid, fec]
+ * (all but valid are mqvpn_neg_t values)
  */
 JNIEXPORT jintArray JNICALL
 JNI_FN(getNegotiated)(JNIEnv *env, jobject thiz, jlong client)
@@ -1457,9 +1466,9 @@ JNI_FN(getNegotiated)(JNIEnv *env, jobject thiz, jlong client)
     if (mqvpn_client_get_negotiated((const mqvpn_client_t *)(intptr_t)client, &n) != 0)
         return NULL;
 
-    jint values[3] = {n.valid, (jint)n.reorder, (jint)n.hybrid};
-    jintArray arr = (*env)->NewIntArray(env, 3);
-    if (arr) (*env)->SetIntArrayRegion(env, arr, 0, 3, values);
+    jint values[4] = {n.valid, (jint)n.reorder, (jint)n.hybrid, (jint)n.fec};
+    jintArray arr = (*env)->NewIntArray(env, 4);
+    if (arr) (*env)->SetIntArrayRegion(env, arr, 0, 4, values);
     return arr;
 }
 

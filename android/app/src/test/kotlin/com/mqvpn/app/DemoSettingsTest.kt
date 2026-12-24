@@ -75,6 +75,16 @@ class DemoSettingsTest {
     }
 
     @Test
+    fun `toMqvpnConfig carries FEC with every split but Redundant, off by default`() {
+        assertFalse(DemoSettings().toMqvpnConfig().sendFec)
+        for (c in SplitChoice.entries) {
+            val s = DemoSettings(sendFec = true).applySplitChoice(c)
+            assertTrue(s.sendFec)
+            assertEquals(c != SplitChoice.REDUNDANT, s.toMqvpnConfig().sendFec)
+        }
+    }
+
+    @Test
     fun `toMqvpnConfig carries pmtud, off by default`() {
         assertFalse(DemoSettings().toMqvpnConfig().pmtud)
         assertTrue(DemoSettings(pmtud = true).toMqvpnConfig().pmtud)

@@ -614,6 +614,8 @@ static const cfg_key_desc_t cfg_keys[] = {
                mqvpn_reinj_deadline_ms_ok, MQVPN_REINJ_DEADLINE_LOWER_BOUND_MS_DEFAULT),
     CFG_BOOL(SEC_MULTIPATH, "Redundant", "redundant", redundant),
     CFG_BOOL(SEC_MULTIPATH, "RedundantDedup", "redundant_dedup", redundant_dedup),
+    CFG_BOOL(SEC_MULTIPATH, "SendFec", "send_fec", send_fec),
+    CFG_BOOL(SEC_MULTIPATH, "AcceptFec", "accept_fec", accept_fec),
     CFG_STR(SEC_MULTIPATH, "CC", "cc", cc),
     CFG_U64(SEC_MULTIPATH, "InitMaxPathId", "init_max_path_id", init_max_path_id,
             MQVPN_INIT_MAX_PATH_ID_MAX),
@@ -1399,6 +1401,7 @@ mqvpn_config_defaults(mqvpn_file_config_t *cfg)
     cfg->reconnect_interval = MQVPN_RECONNECT_INTERVAL_SEC_DEFAULT;
     cfg->manage_routes = 1;
     cfg->redundant_dedup = 1;
+    cfg->accept_fec = 1;
     cfg->udp_gso = MQVPN_UDP_GSO_DEFAULT;
     cfg->udp_gro = 1;
     cfg->tun_offload = 1;

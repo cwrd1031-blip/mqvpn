@@ -868,6 +868,7 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
         .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
         .redundant = f->redundant,
         .redundant_dedup = f->redundant_dedup,
+        .send_fec = f->send_fec,
         .n_redundant_ports = eff->n_redundant_ports,
         /* [Reorder]/[ReorderRule] and [Hybrid]: always valid, as
          * mqvpn_config_defaults seeds them; no CLI flags. */
@@ -1196,6 +1197,7 @@ build_server_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
         .reinj_hard_deadline_ms = f->reinjection_hard_deadline_ms,
         .reinj_deadline_lower_bound_ms = f->reinjection_deadline_lower_bound_ms,
         .redundant_dedup = f->redundant_dedup,
+        .accept_fec = f->accept_fec,
         /* [Reorder]/[ReorderRule] and [Hybrid]: always valid, as
          * mqvpn_config_defaults seeds them; no CLI flags. */
         .reorder = f->reorder,

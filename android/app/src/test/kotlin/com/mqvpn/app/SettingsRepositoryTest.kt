@@ -111,6 +111,7 @@ class SettingsRepositoryTest {
             autoReconnect = false,
             scheduler = "WLB",
             pmtud = true,
+            sendFec = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
             congestionControl = "CUBIC",
         )
@@ -288,6 +289,7 @@ class SettingsRepositoryTest {
             autoReconnect = false,
             scheduler = "WLB",
             pmtud = true,
+            sendFec = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
             congestionControl = "CUBIC",
         )

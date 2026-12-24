@@ -785,6 +785,24 @@ TEST(config_redundant_dedup)
     mqvpn_config_free(cfg);
 }
 
+TEST(config_fec)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    ASSERT_EQ(cfg->send_fec, 0);
+    ASSERT_EQ(cfg->accept_fec, 1);
+    ASSERT_EQ(mqvpn_config_set_send_fec(NULL, 1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_accept_fec(NULL, 1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_send_fec(cfg, 5), MQVPN_OK);
+    ASSERT_EQ(mqvpn_config_set_accept_fec(cfg, 0), MQVPN_OK);
+    ASSERT_EQ(cfg->send_fec, 1);
+    ASSERT_EQ(cfg->accept_fec, 0);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"send_fec\":false,\"accept_fec\":true}"),
+              MQVPN_OK);
+    ASSERT_EQ(cfg->send_fec, 0);
+    ASSERT_EQ(cfg->accept_fec, 1);
+    mqvpn_config_free(cfg);
+}
+
 TEST(config_json_redundant)
 {
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -6313,6 +6331,7 @@ main(void)
     run_config_set_redundant_validates();
     run_config_json_redundant();
     run_config_redundant_dedup();
+    run_config_fec();
     run_config_load_json_pin();
     run_config_load_json_duplicate_users_last_wins();
     run_config_load_json_invalid_users();

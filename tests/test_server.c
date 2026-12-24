@@ -3141,6 +3141,63 @@ TEST(server_ctx4_first_passes_copy_dropped)
     loopback_teardown(&lb);
 }
 
+/* ── Upload FEC (send_fec / accept_fec) ── */
+
+static void
+tweak_send_fec(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_send_fec(cfg, 1), MQVPN_OK);
+}
+
+static void
+tweak_send_fec_redundant(mqvpn_config_t *cfg)
+{
+    tweak_send_fec(cfg);
+    tweak_redundant_dedup(cfg);
+}
+
+static void
+tweak_server_refuses_fec(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_accept_fec(cfg, 0), MQVPN_OK);
+}
+
+static mqvpn_neg_t
+fec_negotiated(void (*cli_tweak)(mqvpn_config_t *), void (*svr_tweak)(mqvpn_config_t *),
+               int *peer_dedup)
+{
+    loopback_t lb;
+    g_lb_server_tweak = svr_tweak;
+    loopback_setup(&lb, cli_tweak);
+    g_lb_server_tweak = NULL;
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    mqvpn_negotiated_t n;
+    ASSERT_EQ(mqvpn_client_get_negotiated(lb.cli, &n), 0);
+    ASSERT_EQ(n.valid, 1);
+    *peer_dedup = mqvpn_client_test_conn_peer_dedup(lb.cli);
+    loopback_teardown(&lb);
+    return n.fec;
+}
+
+TEST(upload_fec_negotiation)
+{
+    int dedup;
+    ASSERT_EQ(fec_negotiated(NULL, NULL, &dedup), MQVPN_NEG_OFF);
+    ASSERT_EQ(dedup, 0);
+#if defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR)
+    /* on: late originals of rebuilt packets need the dedup window */
+    ASSERT_EQ(fec_negotiated(tweak_send_fec, NULL, &dedup), MQVPN_NEG_ON);
+    ASSERT_EQ(dedup, 1);
+#endif
+    ASSERT_EQ(fec_negotiated(tweak_send_fec, tweak_server_refuses_fec, &dedup),
+              MQVPN_NEG_REFUSED);
+    ASSERT_EQ(dedup, 0);
+    /* redundant mode does not add FEC */
+    ASSERT_EQ(fec_negotiated(tweak_send_fec_redundant, NULL, &dedup), MQVPN_NEG_OFF);
+    ASSERT_EQ(dedup, 1);
+}
+
 TEST(server_ctx4_too_old_counted)
 {
     loopback_t lb;
@@ -4575,6 +4632,7 @@ main(void)
     run_server_ctx0_non_ip_dropped();
     run_server_ctx2_short_dropped();
     run_server_ctx4_first_passes_copy_dropped();
+    run_upload_fec_negotiation();
     run_server_ctx4_too_old_counted();
     run_server_ctx4_unregistered_dropped();
     run_server_ctx4_short_dropped();

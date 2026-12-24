@@ -16,4 +16,6 @@ enum class Negotiation { OFF, ON, REFUSED }
 data class Negotiated(
     val reorder: Negotiation? = null,
     val hybrid: Negotiation? = null,
+    /** Error correction on what this device sends ([MqvpnConfig.sendFec]). */
+    val fec: Negotiation? = null,
 )

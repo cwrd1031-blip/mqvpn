@@ -45,6 +45,7 @@ typedef struct mqvpn_server_cfg_s {
     int reinj_hard_deadline_ms;   /* deadline mode */
     int reinj_deadline_lower_bound_ms; /* deadline mode */
     int redundant_dedup;               /* drop duplicate copies of redundant packets */
+    int accept_fec;                    /* decode a client's FEC (default 1) */
     mqvpn_reorder_config_t
         reorder;                  /* INI [Reorder]/[ReorderRule] (mode OFF by default) */
     mqvpn_hybrid_config_t hybrid; /* INI [Hybrid] (disabled by default) */
