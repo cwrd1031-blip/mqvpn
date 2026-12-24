@@ -106,24 +106,26 @@ func New(confPath, dataDir string, ctl *control.Client, backups *backup.Store) (
 // StatePath is the state file (for backups).
 func (m *Manager) StatePath() string { return m.statePath }
 
+// loadState reads the state file. On an error the state in memory stays as
+// it was.
 func (m *Manager) loadState() error {
-	m.st = state{Devices: map[string]*Device{}, EnrollDays: map[string]int{}}
+	st := state{Devices: map[string]*Device{}, EnrollDays: map[string]int{}}
 	data, err := os.ReadFile(m.statePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := json.Unmarshal(data, &m.st); err != nil {
-		return fmt.Errorf("%s: %w", m.statePath, err)
+	if err == nil {
+		if err := json.Unmarshal(data, &st); err != nil {
+			return fmt.Errorf("%s: %w", m.statePath, err)
+		}
 	}
-	if m.st.Devices == nil {
-		m.st.Devices = map[string]*Device{}
+	if st.Devices == nil {
+		st.Devices = map[string]*Device{}
 	}
-	if m.st.EnrollDays == nil {
-		m.st.EnrollDays = map[string]int{}
+	if st.EnrollDays == nil {
+		st.EnrollDays = map[string]int{}
 	}
+	m.st = st
 	return nil
 }
 
@@ -273,7 +275,18 @@ func (m *Manager) reservedIPs() []string {
 // commit backs up, writes server.conf + state, then applies live changes.
 // The live step's error is returned as a warning: the files are already right
 // and the server reads them at its next start.
+//
+// Callers change the state in memory before they call it. When nothing could
+// be saved, memory goes back to what the state file holds, so that a failed
+// change does not show up in the lists until the next restart.
 func (m *Manager) commit(reason string, conf *serverconf.Config, live func() error) (warning error, err error) {
+	defer func() {
+		if err != nil {
+			if lerr := m.loadState(); lerr != nil {
+				err = fmt.Errorf("%w (and the saved state could not be read again: %v)", err, lerr)
+			}
+		}
+	}()
 	if m.backups != nil {
 		if _, err := m.backups.Create(reason); err != nil {
 			return nil, fmt.Errorf("backup failed, nothing changed: %w", err)
@@ -645,29 +658,34 @@ func (m *Manager) Enroll(label, deviceID string, perDay int, requireApproval boo
 	if label == "" {
 		return EnrollResult{}, errors.New("enter a device name")
 	}
-	h := HashDeviceID(deviceID)
+	res, known, err := m.enrollLocked(label, HashDeviceID(deviceID), perDay, requireApproval)
+	if err != nil || !known || res.Pending {
+		return res, err
+	}
+	// A device that enrolled before: its link, read outside the lock (Link takes it).
+	res.Link, err = m.Link(res.Name)
+	return res, err
+}
+
+// enrollLocked is Enroll under the lock. known reports a device that
+// enrolled before, whose link the caller still has to read.
+func (m *Manager) enrollLocked(label, h string, perDay int, requireApproval bool) (res EnrollResult, known bool, err error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if h != "" {
 		for _, d := range m.st.Devices {
 			if d.DeviceHash != h {
 				continue
 			}
-			name, pending, disabled := d.Name, d.Pending, d.Disabled
-			m.mu.Unlock()
-			if disabled {
-				return EnrollResult{Name: name}, ErrIsDisabled
+			if d.Disabled {
+				return EnrollResult{Name: d.Name}, true, ErrIsDisabled
 			}
-			if pending {
-				return EnrollResult{Name: name, Pending: true, Reused: true}, nil
-			}
-			l, err := m.Link(name)
-			return EnrollResult{Name: name, Link: l, Reused: true}, err
+			return EnrollResult{Name: d.Name, Pending: d.Pending, Reused: true}, true, nil
 		}
 	}
 	day := time.Now().UTC().Format("2006-01-02")
 	if perDay > 0 && m.st.EnrollDays[day] >= perDay {
-		m.mu.Unlock()
-		return EnrollResult{}, ErrDailyLimit
+		return EnrollResult{}, false, ErrDailyLimit
 	}
 	var name string
 	for i := 0; i < 20; i++ {
@@ -678,10 +696,13 @@ func (m *Manager) Enroll(label, deviceID string, perDay int, requireApproval boo
 	}
 	conf, err := m.loadConf()
 	if err != nil {
-		m.mu.Unlock()
-		return EnrollResult{}, err
+		return EnrollResult{}, false, err
 	}
-	// Forget old counters.
+	ip, err := conf.NextFreeIP(m.reservedIPs()...)
+	if err != nil {
+		return EnrollResult{}, false, err
+	}
+	// Forget old counters; count this device only now that it has an address.
 	for d := range m.st.EnrollDays {
 		if d < time.Now().UTC().AddDate(0, 0, -7).Format("2006-01-02") {
 			delete(m.st.EnrollDays, d)
@@ -689,37 +710,22 @@ func (m *Manager) Enroll(label, deviceID string, perDay int, requireApproval boo
 	}
 	m.st.EnrollDays[day]++
 	if requireApproval {
-		ip, err := conf.NextFreeIP(m.reservedIPs()...)
-		if err != nil {
-			m.mu.Unlock()
-			return EnrollResult{}, err
-		}
 		m.st.Devices[name] = &Device{Name: name, Label: label, Source: SourceEnroll, DeviceHash: h,
 			Created: time.Now().UTC(), Pending: true, Key: NewKey(), IP: ip}
 		_, err = m.commit("enroll "+name+" (pending)", nil, nil)
-		m.mu.Unlock()
-		return EnrollResult{Name: name, Pending: true}, err
-	}
-	ip, err := conf.NextFreeIP(m.reservedIPs()...)
-	if err != nil {
-		m.mu.Unlock()
-		return EnrollResult{}, err
+		return EnrollResult{Name: name, Pending: true}, false, err
 	}
 	u := serverconf.User{Name: name, Key: NewKey(), IP: ip}
 	conf.SetUsers(append(conf.Users, u))
 	m.st.Devices[name] = &Device{Name: name, Label: label, Source: SourceEnroll, DeviceHash: h, Created: time.Now().UTC()}
-	warn, err := m.commit("enroll "+name, conf, func() error { return m.ctl.AddUser(u.Name, u.Key, u.IP) })
+	if _, err := m.commit("enroll "+name, conf, func() error { return m.ctl.AddUser(u.Name, u.Key, u.IP) }); err != nil {
+		return EnrollResult{}, false, err
+	}
+	l, err := m.linkFor(conf, u.Key)
 	if err != nil {
-		m.mu.Unlock()
-		return EnrollResult{}, err
+		return EnrollResult{Name: name}, false, err
 	}
-	l, lerr := m.linkFor(conf, u.Key)
-	m.mu.Unlock()
-	if lerr != nil {
-		return EnrollResult{Name: name}, lerr
-	}
-	_ = warn
-	return EnrollResult{Name: name, Link: l}, nil
+	return EnrollResult{Name: name, Link: l}, false, nil
 }
 
 // Touch records that the named users were seen online now.

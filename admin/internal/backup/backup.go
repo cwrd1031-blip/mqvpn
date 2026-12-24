@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -52,12 +53,18 @@ func (s *Store) Create(reason string) (string, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
+	// A backup that could not be written whole (disk full) is not kept: a
+	// half one would later be offered for a restore.
 	for name, live := range s.Files {
 		if err := copyFile(live, filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			os.RemoveAll(dir)
 			return "", err
 		}
 	}
-	os.WriteFile(filepath.Join(dir, "REASON"), []byte(reason+"\n"), 0o600)
+	if err := os.WriteFile(filepath.Join(dir, "REASON"), []byte(reason+"\n"), 0o600); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
 	s.prune()
 	return id, nil
 }
@@ -103,7 +110,8 @@ func (s *Store) List() ([]Info, error) {
 		t, _ := time.Parse("20060102-150405", e.Name()[:15])
 		in := Info{ID: e.Name(), Time: t}
 		if b, err := os.ReadFile(filepath.Join(s.Dir, e.Name(), "REASON")); err == nil {
-			in.Reason = string(b[:len(b)-1])
+			// may be empty (written while the disk was full)
+			in.Reason = strings.TrimRight(string(b), "\r\n")
 		}
 		files, _ := os.ReadDir(filepath.Join(s.Dir, e.Name()))
 		for _, f := range files {

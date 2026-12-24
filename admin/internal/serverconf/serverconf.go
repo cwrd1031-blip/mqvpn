@@ -69,7 +69,9 @@ func sectionOf(line string) (string, bool) {
 func ParseUser(v string) (User, error) {
 	parts := strings.Split(v, ":")
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
-		return User{}, fmt.Errorf("bad User line %q", v)
+		// mqvpn-server refuses such a line too. The key is left out of the
+		// message: it ends up in logs and on the web page.
+		return User{}, fmt.Errorf("bad User line for %q: it must be NAME:KEY or NAME:KEY:IP (a key cannot contain ':')", parts[0])
 	}
 	u := User{Name: parts[0], Key: parts[1]}
 	if len(parts) == 3 {
