@@ -869,6 +869,7 @@ build_client_cfg(const mqvpn_file_config_t *f, const struct eff_settings *eff,
         .redundant = f->redundant,
         .redundant_dedup = f->redundant_dedup,
         .send_fec = f->send_fec,
+        .steer = f->steer,
         .n_redundant_ports = eff->n_redundant_ports,
         /* [Reorder]/[ReorderRule] and [Hybrid]: always valid, as
          * mqvpn_config_defaults seeds them; no CLI flags. */

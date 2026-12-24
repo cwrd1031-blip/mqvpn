@@ -225,6 +225,7 @@ class MqvpnTunnel internal constructor(
             NativeBridge.configSetPathMtu(cfg, config.pathMtu)
             NativeBridge.configSetPmtud(cfg, config.pmtud)
             NativeBridge.configSetSendFec(cfg, config.sendFec)
+            NativeBridge.configSetSteer(cfg, config.steer)
             NativeBridge.configSetHybridEnabled(cfg, config.hybridEnabled)
             NativeBridge.configSetHybridTcpMode(cfg, config.hybridTcpMode.native)
             NativeBridge.configSetAndroidClock(cfg)

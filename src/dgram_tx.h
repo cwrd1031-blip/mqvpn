@@ -26,6 +26,7 @@
 #include "reorder.h"
 #include "reorder_tx.h"
 #include "redundant_tx.h"
+#include "steer_tx.h"
 #include "dgram_fq.h"
 
 /* paths and send_ptb serve redundant copies only: an owner that never sends
@@ -75,6 +76,14 @@ typedef struct mqvpn_dgram_tx_s {
     int dedup_on;
     uint32_t dedup_next_seq;
 
+    /* Per-packet path choice and resend for unpinned packets (NULL: none;
+     * steer_tx.h). A steered packet carries the dedup header while dedup_on,
+     * like a redundant copy. */
+    mqvpn_steer_tx_t *steer_tx;
+    uint64_t steer_refresh_us;
+    uint64_t steer_log_us, steer_logged_total;
+    mqvpn_steer_tx_stats_t steer_logged;
+
     /* Client-to-server FEC. fec: datagrams are sent at the QoS level xquic
      * protects. dedup_all: every unstamped packet carries the dedup number,
      * because a packet the server rebuilt may still arrive afterwards. */
@@ -98,10 +107,17 @@ void mqvpn_dgram_tx_init(mqvpn_dgram_tx_t *tx, const mqvpn_dgram_tx_ops_t *ops,
                          void *owner, uint64_t *sent_total, mqvpn_scheduler_t sched,
                          mqvpn_reorder_mode_t reorder_mode, int dec_ttl);
 
+/* The lane argument of mqvpn_dgram_tx_send. */
+#define MQVPN_TX_PLAIN     0
+#define MQVPN_TX_REDUNDANT 1 /* a copy on every usable path (needs redundant_tx) */
+#define MQVPN_TX_STEER     2 /* the path expected to deliver first (needs steer_tx) */
+
 /* Frames pkt and sends it. stamp: the reorder header to carry (NULL: none),
  * committed once the send is accepted. redundant (needs redundant_tx, and
  * stamp NULL: a redundant packet is never stamped): send a copy on every
- * usable path (with the dedup header while dedup_on). A packet xquic
+ * usable path (with the dedup header while dedup_on); MQVPN_TX_STEER (needs
+ * steer_tx, stamp NULL) sends it on the path steer_tx picks, and first sends
+ * again what a path lost. A packet xquic
  * cannot take waits in the queue. Returns MQVPN_OK; MQVPN_ERR_AGAIN when xquic cannot
  * take it and there is no queue (the packet is dropped, not counted); MQVPN_ERR_ENGINE,
  * MQVPN_ERR_NO_MEMORY or MQVPN_ERR_INVALID_ARG on failure. */
@@ -114,7 +130,7 @@ void mqvpn_dgram_tx_drain(mqvpn_dgram_tx_t *tx, uint64_t now);
 /* xquic acked or lost datagram id. Returns 1 when it counts as a packet
  * acked or lost: always without redundant copies; with them, on the first
  * ack or the last loss of an original. */
-int mqvpn_dgram_tx_on_ack(mqvpn_dgram_tx_t *tx, uint64_t id, int acked);
+int mqvpn_dgram_tx_on_ack(mqvpn_dgram_tx_t *tx, uint64_t id, int acked, uint64_t now);
 
 /* Redundant mode, every 100 ms: re-sync the tracker's slot bindings; while
  * some path is usable and engine is non-NULL, feed it each usable path's

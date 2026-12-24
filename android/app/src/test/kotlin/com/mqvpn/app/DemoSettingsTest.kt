@@ -85,6 +85,18 @@ class DemoSettingsTest {
     }
 
     @Test
+    fun `toMqvpnConfig steers only Throughput without FEC, on by default`() {
+        assertTrue(DemoSettings().fastFirst)
+        for (c in SplitChoice.entries) {
+            val s = DemoSettings().applySplitChoice(c)
+            assertTrue(s.fastFirst)
+            assertEquals(c == SplitChoice.THROUGHPUT, s.toMqvpnConfig().steer)
+            assertFalse(s.copy(fastFirst = false).toMqvpnConfig().steer)
+            assertFalse(s.copy(sendFec = true).toMqvpnConfig().steer)
+        }
+    }
+
+    @Test
     fun `toMqvpnConfig carries pmtud, off by default`() {
         assertFalse(DemoSettings().toMqvpnConfig().pmtud)
         assertTrue(DemoSettings(pmtud = true).toMqvpnConfig().pmtud)

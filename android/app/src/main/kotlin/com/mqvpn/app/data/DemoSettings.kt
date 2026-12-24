@@ -44,11 +44,21 @@ data class DemoSettings(
     val congestionControl: String = MqvpnConfig.CongestionControl.BBR.name,
     /** Error correction on uploads; kept while [redundantEnabled], which does not use it. */
     val sendFec: Boolean = false,
+    /**
+     * With the Throughput split: live traffic (UDP) uses the fastest connection first and
+     * lost packets are sent again on another one. Kept under the other splits and while
+     * [sendFec], which do not use it.
+     */
+    val fastFirst: Boolean = true,
 ) {
     enum class SchedulerChoice { DEFAULT, MIN_RTT, WLB, FAILOVER }
 
     fun schedulerChoice(): SchedulerChoice =
         SchedulerChoice.entries.firstOrNull { it.name == scheduler } ?: SchedulerChoice.DEFAULT
+
+    /** [fastFirst] as the tunnel uses it: only with the Throughput split and without FEC. */
+    fun fastFirstActive(): Boolean =
+        fastFirst && !redundantEnabled && !sendFec && schedulerChoice() == SchedulerChoice.WLB
 
     fun reorderProfileEnum(): MqvpnConfig.ReorderProfile =
         MqvpnConfig.ReorderProfile.entries.firstOrNull { it.name == reorderProfile }
@@ -116,6 +126,7 @@ data class DemoSettings(
             bluetoothPathEnabled = bluetoothPathEnabled,
             pmtud = pmtud,
             sendFec = sendFec && !redundantEnabled,
+            steer = fastFirstActive(),
             wifiPathEnabled = pathWifi,
             cellularPathEnabled = pathCellular,
             ethernetPathEnabled = pathEthernet,

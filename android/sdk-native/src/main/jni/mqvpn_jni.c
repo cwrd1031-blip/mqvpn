@@ -816,6 +816,15 @@ JNI_FN(configSetSendFec)(JNIEnv *env, jobject thiz, jlong cfg, jboolean enable)
     return mqvpn_config_set_send_fec((mqvpn_config_t *)(intptr_t)cfg, enable ? 1 : 0);
 }
 
+/* configSetSteer(cfg, enable) → int */
+JNIEXPORT jint JNICALL
+JNI_FN(configSetSteer)(JNIEnv *env, jobject thiz, jlong cfg, jboolean enable)
+{
+    (void)env;
+    (void)thiz;
+    return mqvpn_config_set_steer((mqvpn_config_t *)(intptr_t)cfg, enable ? 1 : 0);
+}
+
 /* configSetReorderEnabled(cfg, mode) → int */
 JNIEXPORT jint JNICALL
 JNI_FN(configSetReorderEnabled)(JNIEnv *env, jobject thiz, jlong cfg, jint mode)

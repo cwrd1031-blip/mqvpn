@@ -108,6 +108,15 @@ data class MqvpnConfig(
      * it ([Negotiated.fec]). Downloads are not affected.
      */
     val sendFec: Boolean = false,
+    /**
+     * With [Scheduler.WLB] and two or more connections: each UDP or ICMP packet
+     * goes to the connection expected to deliver it first, instead of a split
+     * by capacity, and a packet a connection lost is sent again on another one
+     * while it is still fresh. TCP flows are not affected. Ignored with any
+     * other [scheduler], with [redundantEnabled] and with [sendFec]. Needs
+     * nothing new on the server. Downloads are not affected.
+     */
+    val steer: Boolean = false,
 ) : Parcelable {
 
     @Serializable

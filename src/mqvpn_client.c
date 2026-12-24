@@ -1491,6 +1491,17 @@ cli_fec_requested(const mqvpn_client_t *c)
     return c->config.send_fec && !c->config.redundant;
 }
 
+/* Steering takes the place of wlb's split of the packets it does not pin.
+ * Redundant mode sends on every path anyway, and FEC protects packets in
+ * the order one scheduler sends them. */
+static int
+cli_steer_requested(const mqvpn_client_t *c)
+{
+    return c->config.steer && c->config.multipath &&
+           c->config.scheduler == MQVPN_SCHED_WLB && !c->config.redundant &&
+           !c->config.send_fec;
+}
+
 /* The handshake settled on a scheme for what this end sends. */
 static int
 cli_fec_active(const cli_conn_t *conn)
@@ -1596,7 +1607,8 @@ cli_masque_start_tunnel(cli_conn_t *conn)
     conn->tx.dedup_all = conn->tx.fec;
     conn->dedup_advertised =
         c->config.redundant_dedup &&
-        (conn->tx.dedup_all || (c->config.redundant && conn->tx.redundant_tx != NULL));
+        (conn->tx.dedup_all || (c->config.redundant && conn->tx.redundant_tx != NULL) ||
+         conn->tx.steer_tx != NULL);
     if (conn->dedup_advertised) {
         hdrs[hdr_count].name =
             (struct iovec){.iov_base = MQVPN_DEDUP_HDR_NAME,
@@ -2546,7 +2558,9 @@ cb_dgram_write(xqc_h3_conn_t *h3_conn, void *user_data)
 static void
 cli_dgram_notify(cli_conn_t *conn, uint64_t id, int acked)
 {
-    if (!conn || !mqvpn_dgram_tx_on_ack(&conn->tx, id, acked)) return;
+    if (!conn ||
+        !mqvpn_dgram_tx_on_ack(&conn->tx, id, acked, client_now_us(conn->client)))
+        return;
     if (acked) {
         conn->dgram_acked_cnt++;
         conn->client->dgram_acked++;
@@ -3018,6 +3032,8 @@ cli_conn_destroy(mqvpn_client_t *c)
     }
     mqvpn_redundant_tx_free(conn->tx.redundant_tx);
     conn->tx.redundant_tx = NULL;
+    mqvpn_steer_tx_free(conn->tx.steer_tx);
+    conn->tx.steer_tx = NULL;
     mqvpn_dgram_fq_free(conn->tx.dgram_fq);
     conn->tx.dgram_fq = NULL;
 
@@ -3095,7 +3111,8 @@ cli_start_connection(mqvpn_client_t *c)
         .pmtud = c->config.pmtud != 0,
         .reorder = c->config.reorder.mode != MQVPN_REORDER_OFF,
         .dedup =
-            (c->config.redundant || cli_fec_requested(c)) && c->config.redundant_dedup,
+            (c->config.redundant || cli_fec_requested(c) || cli_steer_requested(c)) &&
+            c->config.redundant_dedup,
         .fec = cli_fec_requested(c) != 0,
         .recv_rate_bytes_per_sec = c->config.recv_rate_limit,
         .reinjection = c->config.reinjection,
@@ -3207,6 +3224,13 @@ cli_start_connection(mqvpn_client_t *c)
         conn->tx.redundant_tx = mqvpn_redundant_tx_new();
         if (!conn->tx.redundant_tx)
             LOG_W(c, "redundant mode alloc failed; sending without redundancy");
+    }
+    if (cli_steer_requested(c)) {
+        conn->tx.steer_tx = mqvpn_steer_tx_new();
+        if (conn->tx.steer_tx)
+            LOG_I(c, "steer: on (UDP by earliest delivery, lost packets sent again)");
+        else
+            LOG_W(c, "steer alloc failed; wlb splits UDP as usual");
     }
     /* Reorder engines when enabled locally. TX sends RAW until
      * peer_reorder_supported; RX accepts stamped datagrams from the start. The
@@ -4034,7 +4058,7 @@ tun_decide_lane(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t 
         /* Redundant packets go out RAW on every path: no reorder stamp, so no
          * reorder sequence is consumed or committed. With dedup they carry its
          * header, which takes its bytes out of the packet budget. */
-        *redundant = 1;
+        *redundant = MQVPN_TX_REDUNDANT;
         uint32_t budget = (uint32_t)udp_mss;
         if (cli_dedup_on(conn) && budget > 0)
             budget = budget > MQVPN_DEDUP_HDR_LEN ? budget - MQVPN_DEDUP_HDR_LEN : 1;
@@ -4059,6 +4083,16 @@ tun_decide_lane(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t 
         if (rv == MQVPN_RGATE_RAW && dedup_raw && may_stamp && len > dedup_budget) {
             ptb_mtu = dedup_budget;
             rv = MQVPN_RGATE_DROP_RAW_MTU;
+        }
+        /* Steering takes the packets wlb would split per packet (UDP, ICMP)
+         * that carry no reorder stamp. With dedup they carry its header. */
+        if (rv == MQVPN_RGATE_RAW && conn->tx.steer_tx &&
+            flow_hash_pkt(pkt, (int)len, false) == MQVPN_FLOW_HASH_UNPINNED) {
+            *redundant = MQVPN_TX_STEER;
+            if (cli_dedup_on(conn) && udp_mss > 0 && len > dedup_budget) {
+                ptb_mtu = dedup_budget;
+                rv = MQVPN_RGATE_DROP_RAW_MTU;
+            }
         }
     }
     *do_stamp = (rv == MQVPN_RGATE_STAMP);

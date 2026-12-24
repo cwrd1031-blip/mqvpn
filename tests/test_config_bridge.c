@@ -80,6 +80,7 @@ test_all_fields_forwarded(void)
     cfg.redundant = 1;
     cfg.redundant_dedup = 0; /* library default is 1 */
     cfg.send_fec = 1;
+    cfg.steer = 1;
     cfg.redundant_ports[0] = 4200;
     cfg.n_redundant_ports = 1;
     cfg.init_max_path_id = 17;
@@ -121,6 +122,7 @@ test_all_fields_forwarded(void)
     ASSERT_EQ_INT(lc->redundant, 1, "redundant");
     ASSERT_EQ_INT(lc->redundant_dedup, 0, "redundant_dedup");
     ASSERT_EQ_INT(lc->send_fec, 1, "send_fec");
+    ASSERT_EQ_INT(lc->steer, 1, "steer");
     ASSERT_EQ_INT(lc->n_redundant_ports, 1, "n_redundant_ports");
     ASSERT_EQ_INT(lc->redundant_ports[0], 4200, "redundant_ports[0]");
     ASSERT_EQ_INT(lc->init_max_path_id, 17, "init_max_path_id");

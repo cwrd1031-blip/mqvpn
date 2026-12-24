@@ -692,6 +692,16 @@ MQVPN_API int mqvpn_config_set_redundant_dedup(mqvpn_config_t *cfg, int enabled)
  * XQC_ENABLE_FEC and XQC_ENABLE_XOR. */
 MQVPN_API int mqvpn_config_set_send_fec(mqvpn_config_t *cfg, int enabled);
 MQVPN_API int mqvpn_config_set_accept_fec(mqvpn_config_t *cfg, int enabled);
+
+/* Client, with the wlb scheduler and at least two paths (default off): each
+ * UDP or ICMP packet goes to the path expected to deliver it first, in place
+ * of wlb's split by weight. The fast path takes all it can carry and a
+ * slower one only the rest; a packet a path lost is sent again on another
+ * path while it is still fresh (500 ms). TCP flows stay pinned as wlb pins
+ * them. Ignored with redundant mode, send_fec, and any other scheduler. The
+ * server needs nothing new; with redundant_dedup on both ends it also drops
+ * the rare second copy. */
+MQVPN_API int mqvpn_config_set_steer(mqvpn_config_t *cfg, int enabled);
 MQVPN_API int mqvpn_config_set_log_level(mqvpn_config_t *cfg, mqvpn_log_level_t level);
 MQVPN_API int mqvpn_config_set_multipath(mqvpn_config_t *cfg, int enable);
 MQVPN_API int mqvpn_config_set_reconnect(mqvpn_config_t *cfg, int enable,

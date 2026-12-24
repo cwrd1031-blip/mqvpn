@@ -112,6 +112,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             sendFec = true,
+            fastFirst = false,
             dnsServers = "9.9.9.9, 2620:fe::fe",
             congestionControl = "CUBIC",
         )
@@ -290,6 +291,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             sendFec = true,
+            fastFirst = false,
             dnsServers = "9.9.9.9, 2620:fe::fe",
             congestionControl = "CUBIC",
         )

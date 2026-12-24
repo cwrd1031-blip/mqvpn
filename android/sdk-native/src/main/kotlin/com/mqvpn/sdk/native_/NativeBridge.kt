@@ -91,6 +91,9 @@ object NativeBridge {
     /** mqvpn_config_set_send_fec(cfg, enable) */
     external fun configSetSendFec(cfg: Long, enable: Boolean): Int
 
+    /** mqvpn_config_set_steer(cfg, enable) */
+    external fun configSetSteer(cfg: Long, enable: Boolean): Int
+
     /** mqvpn_config_set_reorder_enabled(cfg, mode: 0=OFF, 1=ON) */
     external fun configSetReorderEnabled(cfg: Long, mode: Int): Int
 

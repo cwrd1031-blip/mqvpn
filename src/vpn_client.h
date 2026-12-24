@@ -49,6 +49,7 @@ typedef struct mqvpn_client_cfg_s {
     int redundant;                     /* send UDP on every path */
     int redundant_dedup;               /* drop duplicate copies */
     int send_fec;                      /* FEC on what the client sends */
+    int steer;                         /* UDP by earliest delivery + resend */
     uint16_t redundant_ports[MQVPN_REDUNDANT_MAX_PORTS]; /* empty = all UDP */
     int n_redundant_ports;
     mqvpn_reorder_config_t

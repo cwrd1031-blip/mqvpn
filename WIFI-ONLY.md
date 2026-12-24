@@ -25,6 +25,18 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
   Since wifi17 it can be combined with "Smooth out packet order" and "Adjust packet size automatically": in wifi16 the
   first pair delivered about a quarter of the upload packets twice when the server had no `[Reorder]`, and the second
   could not connect to a server that hands out IPv6 addresses.
+- **Fast connection first (test)** (wifi18, Settings → Advanced, on by default, used with the Throughput split only):
+  live traffic (UDP, for example a camera's WebRTC upload) goes to the connection expected to deliver each packet
+  first, instead of being split by capacity with a minimum share on every connection. A strong Wi-Fi carries the whole
+  stream and 4G only gets a probe packet every 0.2 s; when Wi-Fi slows down or stops, 4G takes what Wi-Fi cannot carry
+  within about 0.1 s. A packet a connection lost is sent again on the other one while it is still fresh (0.5 s).
+  Upload only: what the server sends is split as before, so a ping through the tunnel still shows the old jitter on
+  its way back. TCP is not affected. Not used together with "Error correction (FEC) on uploads", and flows that
+  "Smooth out packet order" handles are split the old way. No server change (`Steer` in `[Multipath]`, see
+  `website/guide/configuration.md`). Switch it off to get the previous Throughput.
+  Simulated (17 Mbps upload, Wi-Fi 80 Mbps/30 ms, 4G 15 Mbps/76 ms), lost packets old Throughput → new: both good
+  0.07% → 0% (packets out of order 17% → 0.1%), Wi-Fi with 2.7% loss 2.4% → 0%, Wi-Fi down to 8 Mbps for 3 s of
+  every 10 s 0.4% → 0%, Wi-Fi dead for 1.5 s of every 10 s 2.9% → 1.2%. Not tried on a phone yet.
 - Home's "Using N of M connections" (wifi18) counts the connections that are Active, as the Paths tab shows them.
   Before, it counted only connections downloading more than 1 Mbps, so it said 0 during an upload or while idle.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.

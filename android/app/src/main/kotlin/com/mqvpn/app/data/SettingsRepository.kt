@@ -53,6 +53,7 @@ class SettingsRepository @Inject constructor(
         val SERVER_PIN = stringPreferencesKey("server_pin")
         val PMTUD = booleanPreferencesKey("pmtud")
         val SEND_FEC = booleanPreferencesKey("send_fec")
+        val FAST_FIRST = booleanPreferencesKey("fast_first")
         val DNS_SERVERS = stringPreferencesKey("dns_servers")
         // Not "congestion_control": the cctest1 build saved its BBR2 default there with every edit.
         val CONGESTION_CONTROL = stringPreferencesKey("congestion_control_choice")
@@ -112,6 +113,7 @@ class SettingsRepository @Inject constructor(
                 serverPin = prefs[Keys.SERVER_PIN] ?: defaults.serverPin,
                 pmtud = prefs[Keys.PMTUD] ?: defaults.pmtud,
                 sendFec = prefs[Keys.SEND_FEC] ?: defaults.sendFec,
+                fastFirst = prefs[Keys.FAST_FIRST] ?: defaults.fastFirst,
                 dnsServers = prefs[Keys.DNS_SERVERS] ?: defaults.dnsServers,
                 congestionControl = prefs[Keys.CONGESTION_CONTROL] ?: defaults.congestionControl,
             )
@@ -142,6 +144,7 @@ class SettingsRepository @Inject constructor(
             prefs[Keys.BACKUP_PATHS] = newSettings.backupPaths
             prefs[Keys.PMTUD] = newSettings.pmtud
             prefs[Keys.SEND_FEC] = newSettings.sendFec
+            prefs[Keys.FAST_FIRST] = newSettings.fastFirst
             prefs[Keys.DNS_SERVERS] = newSettings.dnsServers
             prefs[Keys.CONGESTION_CONTROL] = newSettings.congestionControl
         }

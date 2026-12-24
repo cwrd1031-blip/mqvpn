@@ -134,7 +134,7 @@ JSON は構造化された設定管理や自動化ツールとの連携に便利
 }
 ```
 
-上の例にない `[Interface]` と `[Multipath]` のキーも、JSON では最上位に書きます。JSON での名前は `mtu` (`MTU`)、`path_mtu` (`PathMTU`)、`pmtud` (`PMTUD`)、`manage_routes` (`ManageRoutes`)、`init_max_path_id` (`InitMaxPathId`)、`bbr2_fast_convergence` (`Bbr2FastConvergence`)、`bbr2_rttvar_compensation` (`Bbr2RttvarCompensation`)、`reinjection` (`Reinjection`)、`reinjection_srtt_factor_pct` (`ReinjectionSrttFactorPct`)、`reinjection_hard_deadline_ms` (`ReinjectionHardDeadlineMs`)、`reinjection_deadline_lower_bound_ms` (`ReinjectionDeadlineLowerBoundMs`)、`redundant` (`Redundant`)、`redundant_ports` (`RedundantPorts`)、`redundant_dedup` (`RedundantDedup`)、`send_fec` (`SendFec`)、`accept_fec` (`AcceptFec`) です。
+上の例にない `[Interface]` と `[Multipath]` のキーも、JSON では最上位に書きます。JSON での名前は `mtu` (`MTU`)、`path_mtu` (`PathMTU`)、`pmtud` (`PMTUD`)、`manage_routes` (`ManageRoutes`)、`init_max_path_id` (`InitMaxPathId`)、`bbr2_fast_convergence` (`Bbr2FastConvergence`)、`bbr2_rttvar_compensation` (`Bbr2RttvarCompensation`)、`reinjection` (`Reinjection`)、`reinjection_srtt_factor_pct` (`ReinjectionSrttFactorPct`)、`reinjection_hard_deadline_ms` (`ReinjectionHardDeadlineMs`)、`reinjection_deadline_lower_bound_ms` (`ReinjectionDeadlineLowerBoundMs`)、`redundant` (`Redundant`)、`redundant_ports` (`RedundantPorts`)、`redundant_dedup` (`RedundantDedup`)、`send_fec` (`SendFec`)、`accept_fec` (`AcceptFec`)、`steer` (`Steer`) です。
 
 ## マルチユーザー認証
 
@@ -235,6 +235,7 @@ JSON ではクライアント・サーバーとも `auth_key` を使います（
 | `RedundantPorts` | クライアント専用。`Redundant = true` のとき複製する宛先ポートをカンマ区切りで指定します（最大 16 個）。空の場合はすべての UDP を複製します。`Redundant = true` のとき、不正な値を指定するとクライアントは起動時に停止します。 | 空 |
 | `RedundantDedup` | `Redundant = true` のとき、サーバーは各パケットの最初のコピーだけを転送します。両端がこのバージョンである必要があります。そうでない場合は、これまでどおりコピーがそのままアプリケーションに届きます。どちらか一方で `false` にすると、コピーをそのまま通します。 | `true` |
 | `SendFec` | クライアント専用。`true` にすると、クライアントがデータグラムで送るすべてのパケットに誤り訂正を付けます。パケット 3 個ごとに修復用パケットを 1 個送るので、4 個のうち 1 個が失われてもサーバーが復元できます。どの `Scheduler` でも使えます。アップロードのデータ量は約 3 分の 1 増え、連続して何個も失われる場合はあまり効果がありません。`Redundant = true` のときは使われません。`AcceptFec = true` のこのバージョンのサーバーが必要です。そうでない場合、クライアントは `fec: the server does not accept it` とログに出し、誤り訂正なしで送ります。 | `false` |
+| `Steer` | クライアント専用。`Scheduler = wlb` でパスが 2 本以上あるときに働きます。`true` にすると、UDP と ICMP のパケットを `wlb` の重み付き配分ではなく、最も早く届くと見込まれるパスへ 1 個ずつ送ります。速いパスが運べるだけ運び、遅いパスは残りだけを受け持ち、応答しなくなったパスには約 0.1 秒後から送りません。パスで失われたパケットや、通常の遅延を大きく超えて届かないパケットは、まだ新しいうち（最初の送信から 0.5 秒以内、追加のデータ量は最大で 4 分の 1）に別のパスで送り直します。何も運んでいないパスには 0.2 秒ごとにパケット 1 個のコピーを送り、遅延を把握し続けます。TCP フローは `wlb` と同じくパスに固定され、`[Reorder]` が番号を付けるフローは従来どおり配分されます。`Redundant = true` または `SendFec = true` のときは使われません。サーバー側の変更は不要で、両側で `RedundantDedup` が有効なら、まれに届く 2 個目のコピーをサーバーが捨てます。サーバーが送る内容は変わりません。送信中、クライアントは 10 秒ごとに `steer: packets path0=… path1=… resent=…` とログに出します。 | `false` |
 | `AcceptFec` | サーバー専用。`true` のとき、`SendFec` を設定したクライアントの誤り訂正を復号します。サーバーが送る内容は変わりません。 | `true` |
 
 このバージョンのサーバーは、`AllowClientScheduler` が `false` の場合でも、接続中の各クライアントに、そのクライアントに対して使っているスケジューラを通知します。`RequestServerScheduler` を設定したクライアントは、接続後に `server scheduler: <name> (requested <name>)` とログに出力します。
@@ -492,7 +493,7 @@ PathMTU                    1500 bytes
 
 両端で `PMTUD = true` にすると、mqvpn は固定サイズに頼らず、経路が運べるパケットサイズを探索します。
 
-- パケットは内側 MTU 1280 バイト（IPv6 の最小値）を確保できる最小のサイズから始まります。経路上では IPv4 で 1358 バイト、IPv6 で 1378 バイトで、`[Reorder]` を有効にするとそのヘッダー分の 7 バイトが加わります。`Redundant = true` または `SendFec = true` で `RedundantDedup` が有効（`[Reorder]` は無効）の場合は、コピーに番号を付けるヘッダー分の 4 バイトが加わります。
+- パケットは内側 MTU 1280 バイト（IPv6 の最小値）を確保できる最小のサイズから始まります。経路上では IPv4 で 1358 バイト、IPv6 で 1378 バイトで、`[Reorder]` を有効にするとそのヘッダー分の 7 バイトが加わります。`Redundant = true`、`SendFec = true` または `Steer = true` で `RedundantDedup` が有効（`[Reorder]` は無効）の場合は、コピーに番号を付けるヘッダー分の 4 バイトが加わります。
 - 経路がそれより小さい場合、mqvpn は QUIC の最小パケットサイズ（1200 バイト）まで下げてそこから探索するので、IPv4 のみのトンネルは TUN MTU 1280 未満で動作し続けます。IPv6 を運ぶトンネルはそうはいかず、クライアントは IPv6 には内側 MTU 1280 が必要というエラーで接続を閉じます。
 - より大きなプローブパケットを段階的に送ります。届いたプローブはパケットサイズを引き上げ、失われたプローブは「収まらない」という意味にしかならず、接続を遅くしません。探索は試すサイズごとに数往復かかり、収まる最大サイズの 4 バイト以内で止まります。上限は `PathMTU` を設定していればそのサイズ、なければ 1436 バイト（TUN MTU 1418）です。
 - UDP ソケットは Don't Fragment ビットを立てて送信するので、途中でフラグメントされることはありません。探索に ICMP は不要で、ICMP をフィルタするネットワークでも動作します。

@@ -47,6 +47,7 @@ static const char *const client_only[] = {
     "client_mgmt_socket_mode",
     "client_mgmt_socket_group",
     "send_fec",
+    "steer",
 };
 static const char *const server_only[] = {
     "listen",     "subnet",      "subnet6",        "cert_file",
@@ -126,6 +127,7 @@ static const struct field client_fields[] = {
     CN(redundant),
     CN(redundant_dedup),
     CN(send_fec),
+    CN(steer),
     CN(redundant_ports),
     CN(n_redundant_ports),
     CN(reorder),

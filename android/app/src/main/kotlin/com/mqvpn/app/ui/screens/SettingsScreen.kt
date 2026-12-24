@@ -247,6 +247,19 @@ fun SettingsScreen(
                         if (s.redundantEnabled) Text("Redundant always uses BBR", color = c.t2, fontSize = 11.sp, modifier = Modifier.padding(start = 26.dp))
                     }
                     Hairline()
+                    // Only Throughput without FEC uses it (DemoSettings.fastFirstActive), so show what is really used.
+                    val throughput = s.splitChoice() == SplitChoice.THROUGHPUT
+                    val fastFirstUsable = throughput && !s.sendFec
+                    ToggleRow(
+                        "Fast connection first (test)",
+                        when {
+                            !throughput -> "Only used with Throughput"
+                            s.sendFec -> "Not used with error correction (FEC) on uploads"
+                            else -> "Live video and calls (UDP) use the fastest connection, and the others only for what it " +
+                                "cannot carry. Lost packets are sent again on another connection. Off: split by capacity as before."
+                        },
+                        s.fastFirstActive(), editable && fastFirstUsable, last = false,
+                    ) { v -> settingsVm.update { it.copy(fastFirst = v) } }
                     // Redundant ignores the saved choice (DemoSettings.toMqvpnConfig), so show what is really used.
                     ToggleRow(
                         "Error correction (FEC) on uploads",

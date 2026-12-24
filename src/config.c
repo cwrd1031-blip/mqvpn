@@ -616,6 +616,7 @@ static const cfg_key_desc_t cfg_keys[] = {
     CFG_BOOL(SEC_MULTIPATH, "RedundantDedup", "redundant_dedup", redundant_dedup),
     CFG_BOOL(SEC_MULTIPATH, "SendFec", "send_fec", send_fec),
     CFG_BOOL(SEC_MULTIPATH, "AcceptFec", "accept_fec", accept_fec),
+    CFG_BOOL(SEC_MULTIPATH, "Steer", "steer", steer),
     CFG_STR(SEC_MULTIPATH, "CC", "cc", cc),
     CFG_U64(SEC_MULTIPATH, "InitMaxPathId", "init_max_path_id", init_max_path_id,
             MQVPN_INIT_MAX_PATH_ID_MAX),

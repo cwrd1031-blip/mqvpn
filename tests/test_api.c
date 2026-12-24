@@ -803,6 +803,18 @@ TEST(config_fec)
     mqvpn_config_free(cfg);
 }
 
+TEST(config_steer)
+{
+    mqvpn_config_t *cfg = mqvpn_config_new();
+    ASSERT_EQ(cfg->steer, 0);
+    ASSERT_EQ(mqvpn_config_set_steer(NULL, 1), MQVPN_ERR_INVALID_ARG);
+    ASSERT_EQ(mqvpn_config_set_steer(cfg, 5), MQVPN_OK);
+    ASSERT_EQ(cfg->steer, 1);
+    ASSERT_EQ(mqvpn_config_load_json(cfg, "{\"steer\":false}"), MQVPN_OK);
+    ASSERT_EQ(cfg->steer, 0);
+    mqvpn_config_free(cfg);
+}
+
 TEST(config_json_redundant)
 {
     mqvpn_config_t *cfg = mqvpn_config_new();
@@ -6332,6 +6344,7 @@ main(void)
     run_config_json_redundant();
     run_config_redundant_dedup();
     run_config_fec();
+    run_config_steer();
     run_config_load_json_pin();
     run_config_load_json_duplicate_users_last_wins();
     run_config_load_json_invalid_users();

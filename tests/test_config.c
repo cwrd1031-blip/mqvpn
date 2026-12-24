@@ -2980,6 +2980,7 @@ test_ini_json_scalar_parity(void)
                       "Redundant = true\n"
                       "RedundantDedup = false\n"
                       "SendFec = true\n"
+                      "Steer = true\n"
                       "AcceptFec = false\n"
                       "Bbr2FastConvergence = false\n"
                       "Bbr2RttvarCompensation = false\n"
@@ -3053,6 +3054,7 @@ test_ini_json_scalar_parity(void)
                        "\"redundant\":true,"
                        "\"redundant_dedup\":false,"
                        "\"send_fec\":true,"
+                       "\"steer\":true,"
                        "\"accept_fec\":false,"
                        "\"bbr2_fast_convergence\":false,"
                        "\"bbr2_rttvar_compensation\":false,"
@@ -3128,6 +3130,8 @@ test_ini_json_scalar_parity(void)
     ASSERT_EQ_INT(b.redundant_dedup, 0, "parity json redundant_dedup");
     ASSERT_EQ_INT(a.send_fec, 1, "parity ini send_fec");
     ASSERT_EQ_INT(b.send_fec, 1, "parity json send_fec");
+    ASSERT_EQ_INT(a.steer, 1, "parity ini steer");
+    ASSERT_EQ_INT(b.steer, 1, "parity json steer");
     ASSERT_EQ_INT(a.accept_fec, 0, "parity ini accept_fec");
     ASSERT_EQ_INT(b.accept_fec, 0, "parity json accept_fec");
     ASSERT_EQ_STR(a.auth_key, b.auth_key, "parity auth_key");

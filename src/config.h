@@ -91,6 +91,7 @@ typedef struct mqvpn_file_config_s {
     int redundant_dedup;                     /* both: drop duplicate copies (default 1) */
     int send_fec;                            /* client: FEC on what it sends */
     int accept_fec;                          /* server: decode it (default 1) */
+    int steer;                               /* client: UDP by earliest delivery */
     char redundant_ports[256];               /* "4200,9000"; empty = all UDP */
     int redundant_ports_err;                 /* 1 = RedundantPorts invalid */
 

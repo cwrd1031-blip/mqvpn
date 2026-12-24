@@ -159,29 +159,36 @@ tx_fq_send(void *ctx, uint32_t flow_hash, size_t stamp_off, uint8_t *frame, size
     return 0;
 }
 
+static void tx_steer_flush(mqvpn_dgram_tx_t *tx, uint64_t now);
+
 void
 mqvpn_dgram_tx_drain(mqvpn_dgram_tx_t *tx, uint64_t now)
 {
+    /* a loss report queued a resend: it must not wait for the next packet */
+    if (tx->steer_tx && (tx->h3_conn || tx->test_send)) tx_steer_flush(tx, now);
     if (!tx_fq_waiting(tx)) return;
     tx->drain_now = now;
     mqvpn_dgram_fq_drain(tx->dgram_fq, now, tx_fq_send, tx);
 }
 
-/* Usable slots for a redundant copy into out[] (count returned), each slot's
- * xquic path id into path_id[]; also keeps the tracker's slot bindings in
- * step (the owner's FSM owns liveness, so this is the one place it is read). */
+/* Usable slots for a redundant copy or a steered packet into out[] (count returned), each
+ * slot's xquic path id into path_id[]; also keeps the tracker's slot bindings in step
+ * (the owner's FSM owns liveness, so this is the one place it is read). */
 static int
-tx_usable_paths(mqvpn_dgram_tx_t *tx, int *out, uint64_t *path_id)
+tx_usable_paths(mqvpn_dgram_tx_t *tx, int *out, uint64_t *path_id, uint64_t now)
 {
     int live[MQVPN_MAX_PATHS];
     int n_slots = tx->ops->paths(tx->owner, path_id, live);
     int n = 0;
     for (int i = 0; i < n_slots; i++) {
         if (live[i]) {
-            mqvpn_redundant_tx_bind_path(tx->redundant_tx, i, path_id[i]);
+            if (tx->redundant_tx)
+                mqvpn_redundant_tx_bind_path(tx->redundant_tx, i, path_id[i]);
+            if (tx->steer_tx) mqvpn_steer_tx_bind_path(tx->steer_tx, i, path_id[i]);
             out[n++] = i;
         } else {
-            mqvpn_redundant_tx_detach_path(tx->redundant_tx, i);
+            if (tx->redundant_tx) mqvpn_redundant_tx_detach_path(tx->redundant_tx, i);
+            if (tx->steer_tx) mqvpn_steer_tx_detach_path(tx->steer_tx, i, now);
         }
     }
     return n;
@@ -195,7 +202,7 @@ tx_send_redundant(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, uint64_t
 {
     int usable[MQVPN_MAX_PATHS], sel[MQVPN_MAX_PATHS], paths[MQVPN_MAX_PATHS];
     uint64_t ids[MQVPN_MAX_PATHS], path_id[MQVPN_MAX_PATHS];
-    int nu = tx_usable_paths(tx, usable, path_id);
+    int nu = tx_usable_paths(tx, usable, path_id, now);
     /* overload mode: one ordinary send, still counted toward the stream rate */
     if (nu && mqvpn_redundant_tx_overload_bypass(tx->redundant_tx, now)) return 0;
     int k = nu ? mqvpn_redundant_tx_select(tx->redundant_tx, usable, nu, sel, now) : 0;
@@ -229,10 +236,72 @@ tx_send_redundant(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, uint64_t
     return 0;
 }
 
+/* Send again what a path lost or holds too long, each on the path steer_tx
+ * names. Stops at the first packet xquic cannot take. */
+static void
+tx_steer_resend(mqvpn_dgram_tx_t *tx, const int *usable, int nu, const uint64_t *path_id,
+                uint64_t now)
+{
+    const uint8_t *frame;
+    size_t n;
+    int path;
+    uint64_t orig;
+    /* bounded: one call never sends more than a burst the paths can take */
+    for (int i = 0; i < 64; i++) {
+        if (!mqvpn_steer_tx_next_resend(tx->steer_tx, usable, nu, now, &frame, &n, &path,
+                                        &orig))
+            return;
+        uint64_t id = 0;
+        if (tx_xqc_send(tx, frame, n, &id, 0, path_id[path]) < 0) return;
+        mqvpn_steer_tx_sent_copy(tx->steer_tx, id, path, n, orig, now);
+    }
+}
+
+static void
+tx_steer_flush(mqvpn_dgram_tx_t *tx, uint64_t now)
+{
+    int usable[MQVPN_MAX_PATHS];
+    uint64_t path_id[MQVPN_MAX_PATHS];
+    int nu = tx_usable_paths(tx, usable, path_id, now);
+    if (nu) tx_steer_resend(tx, usable, nu, path_id, now);
+}
+
+/* Send one framed packet on the path expected to deliver it first. Returns 1
+ * when it was accepted (counted), 0 to fall back to the ordinary send (one
+ * usable path, or xquic cannot take it now: the ordinary send queues it). */
+static int
+tx_send_steer(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int dedup,
+              uint64_t now)
+{
+    int usable[MQVPN_MAX_PATHS];
+    uint64_t path_id[MQVPN_MAX_PATHS];
+    int nu = tx_usable_paths(tx, usable, path_id, now);
+    if (nu == 0) return 0;
+    tx_steer_resend(tx, usable, nu, path_id, now);
+    int p = mqvpn_steer_tx_pick(tx->steer_tx, usable, nu, n, now);
+    if (p < 0) return 0;
+    uint64_t id = 0;
+    if (tx_xqc_send(tx, frame, n, &id, 0, path_id[p]) < 0) return 0;
+    mqvpn_steer_tx_sent(tx->steer_tx, id, p, frame, n, dedup, now);
+    (*tx->sent_total)++;
+    /* A path that carried nothing for a while gets a copy, so its delay and
+     * whether it still answers are known before it is needed. Only with the
+     * dedup header: the receiver drops the second one. */
+    if (dedup) {
+        int pp = mqvpn_steer_tx_probe_due(tx->steer_tx, usable, nu, p, now);
+        uint64_t pid = 0;
+        if (pp >= 0 && tx_xqc_send(tx, frame, n, &pid, 0, path_id[pp]) >= 0)
+            mqvpn_steer_tx_sent_copy(tx->steer_tx, pid, pp, n, id, now);
+    }
+    return 1;
+}
+
 int
 mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
-                    mqvpn_reorder_tx_peek_t *stamp, int redundant, uint64_t now)
+                    mqvpn_reorder_tx_peek_t *stamp, int lane, uint64_t now)
 {
+    const int redundant = lane == MQVPN_TX_REDUNDANT;
+    const int steer = lane == MQVPN_TX_STEER && tx->steer_tx != NULL;
     /* With a stamp, the reorder header goes between the MASQUE header
      * (Context ID 2) and the inner IP packet; a redundant copy or FEC-protected
      * packet with dedup carries the dedup header there instead (ID 4); otherwise the bare
@@ -246,7 +315,7 @@ mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
      * frame (each path, the single fallback send), peeked here and taken once
      * a send is accepted. A frame that waits in the queue takes it at the
      * exit (tx_fq_send). */
-    const int dedup = (redundant || (tx->dedup_all && !stamp)) && tx->dedup_on;
+    const int dedup = (redundant || steer || (tx->dedup_all && !stamp)) && tx->dedup_on;
     uint8_t dedup_hdr[MQVPN_DEDUP_HDR_LEN];
     uint64_t ctx = MQVPN_CTX_IP;
     const uint8_t *ext = NULL;
@@ -289,6 +358,13 @@ mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
             return rr > 0 ? MQVPN_OK : MQVPN_ERR_AGAIN;
         }
         /* nothing accepted and no backpressure: one ordinary, untracked send */
+    }
+    /* behind packets already queued it would overtake them, as above */
+    if (steer && !stamp && !tx_fq_waiting(tx) &&
+        tx_send_steer(tx, frame_buf, frame_written, dedup, now)) {
+        if (frame_buf != stack_buf) free(frame_buf);
+        if (dedup) tx->dedup_next_seq++;
+        return MQVPN_OK;
     }
 
     uint64_t dgram_id;
@@ -344,8 +420,13 @@ mqvpn_dgram_tx_send(mqvpn_dgram_tx_t *tx, const uint8_t *pkt, size_t len,
 }
 
 int
-mqvpn_dgram_tx_on_ack(mqvpn_dgram_tx_t *tx, uint64_t id, int acked)
+mqvpn_dgram_tx_on_ack(mqvpn_dgram_tx_t *tx, uint64_t id, int acked, uint64_t now)
 {
+    if (tx->steer_tx) {
+        int r = acked ? mqvpn_steer_tx_on_acked(tx->steer_tx, id, now)
+                      : mqvpn_steer_tx_on_lost(tx->steer_tx, id, now);
+        if (r >= 0) return r;
+    }
     if (!tx->redundant_tx) return 1;
     int r = acked ? mqvpn_redundant_tx_on_acked(tx->redundant_tx, id)
                   : mqvpn_redundant_tx_on_lost(tx->redundant_tx, id);
@@ -356,13 +437,55 @@ int
 mqvpn_dgram_tx_refresh(mqvpn_dgram_tx_t *tx, xqc_engine_t *engine, const xqc_cid_t *cid,
                        uint64_t now)
 {
+    if (tx->steer_tx && (!tx->steer_refresh_us || now - tx->steer_refresh_us >= 100000)) {
+        tx->steer_refresh_us = now ? now : 1;
+        int usable[MQVPN_MAX_PATHS];
+        uint64_t path_id[MQVPN_MAX_PATHS];
+        int nu = tx_usable_paths(tx, usable, path_id, now);
+        if (nu && engine) {
+            xqc_conn_stats_t st = xqc_conn_get_stats(engine, cid);
+            for (int j = 0; j < nu; j++) {
+                const xqc_path_metrics_t *pm =
+                    xqc_find_path_metrics(&st, path_id[usable[j]]);
+                if (pm)
+                    mqvpn_steer_tx_set_path_rtt(tx->steer_tx, usable[j],
+                                                pm->path_min_rtt);
+            }
+            free(st.paths_info);
+        }
+        /* every 10 s while it sends: how the packets were shared */
+        if (now - tx->steer_log_us >= 10000000) {
+            mqvpn_steer_tx_stats_t ss;
+            mqvpn_steer_tx_get_stats(tx->steer_tx, &ss);
+            uint64_t total = 0;
+            char share[MQVPN_MAX_PATHS * 24] = "";
+            int o = 0;
+            for (int i = 0; i < MQVPN_MAX_PATHS; i++) {
+                total += ss.picked[i];
+                uint64_t d = ss.picked[i] - tx->steer_logged.picked[i];
+                if (!d || o >= (int)sizeof(share) - 24) continue;
+                o += snprintf(share + o, sizeof(share) - (size_t)o, " path%d=%" PRIu64, i,
+                              d);
+            }
+            if (total != tx->steer_logged_total)
+                tx_log(tx, MQVPN_LOG_INFO,
+                       "steer: packets%s resent=%" PRIu64 " probes=%" PRIu64
+                       " not_resent=%" PRIu64,
+                       share, ss.resent - tx->steer_logged.resent,
+                       ss.probes - tx->steer_logged.probes,
+                       ss.expired - tx->steer_logged.expired);
+            tx->steer_logged = ss;
+            tx->steer_logged_total = total;
+            tx->steer_log_us = now;
+        }
+    }
     if (!tx->redundant_tx) return 0;
     if (tx->redundant_refresh_us && now - tx->redundant_refresh_us < 100000) return 0;
     tx->redundant_refresh_us = now ? now : 1;
 
     int usable[MQVPN_MAX_PATHS];
     uint64_t path_id[MQVPN_MAX_PATHS];
-    int nu = tx_usable_paths(tx, usable, path_id);
+    int nu = tx_usable_paths(tx, usable, path_id, now);
     if (nu == 0 || !engine) return 0;
 
     xqc_conn_stats_t st = xqc_conn_get_stats(engine, cid);
