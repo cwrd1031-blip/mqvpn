@@ -10,7 +10,7 @@
 # Run it again after a failure: it continues at the step that failed.
 set -Eeuo pipefail
 
-ADMIN_VERSION="${ADMIN_VERSION:-0.1.1}"
+ADMIN_VERSION="${ADMIN_VERSION:-0.1.2}"
 MQVPN_VERSION="${MQVPN_VERSION:-0.25.0}"
 FORK_REPO="cwrd1031-blip/mqvpn"
 UPSTREAM_REPO="mqvpn/mqvpn"
@@ -23,6 +23,9 @@ ADMIN_CFG=$ADMIN_ETC/config.json
 ADMIN_DATA=/var/lib/mqvpn-admin
 ADMIN_BIN=/usr/local/bin/mqvpn-admin
 ADMIN_UNIT=/etc/systemd/system/mqvpn-admin.service
+DIRECT_BIN=/usr/local/sbin/mqvpn-direct
+DIRECT_CONF=$ADMIN_ETC/direct.conf
+DIRECT_UNIT=/etc/systemd/system/mqvpn-direct.service
 SERVER_CONF=/etc/mqvpn/server.conf
 INFO_FILE=/root/mqvpn-install-info.txt
 CONTROL_ADDR=127.0.0.1:9090
@@ -51,6 +54,8 @@ answered in advance with an option; the others are asked.
   --ip ADDR            public IPv4 address (default: detected)
   --nat | --no-nat     behind a router with port forwarding (default: yes)
   --internal-ip ADDR   this machine's address on the router's network
+  --direct | --no-direct   behind a router: VPN devices that call the public address reach
+                       this machine directly, not through the router (asked; default: yes)
   --port N             VPN port, UDP (default 443)
   --web-port N         web port, TCP (default 443)
   --behind-proxy       run the web page behind an existing web server (nginx)
@@ -147,7 +152,7 @@ detect_internal_ip() {
 # ---------- answers ----------
 ANSWER_VARS=(HOST PUBLIC_IP NAT INTERNAL_IP VPN_PORT WEB_PORT BEHIND_PROXY BASE_PATH SUBNET
              ADMIN_USER ADMIN_PASSWORD ADMIN_PASSWORD_GENERATED ENROLL ENROLL_USER ENROLL_PASSWORD
-             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL)
+             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL DIRECT)
 
 save_answers() {
     mkdir -p "$STATE_DIR"
@@ -166,6 +171,18 @@ load_answers() {
     # shellcheck disable=SC1090
     . "$ANSWERS"
     for v in "${!given[@]}"; do printf -v "$v" '%s' "${given[$v]}"; done
+}
+
+ask_direct() {
+    # The public address is this machine's own: there is no router to go around.
+    if [ "$PUBLIC_IP" = "$INTERNAL_IP" ]; then DIRECT=no; return 0; fi
+    if [ -z "${DIRECT:-}" ]; then
+        echo "  VPN devices that call the public address $PUBLIC_IP would go out to the router and"
+        echo "  back in (NAT loopback: slow, and many routers cannot do it). A direct path hands"
+        echo "  those packets, on every port, straight to this machine. Answer n if the router also"
+        echo "  forwards ports to other machines, or to different port numbers, that VPN devices use."
+    fi
+    yesno DIRECT "Add the direct path for VPN devices?" y
 }
 
 ask_all() {
@@ -195,8 +212,10 @@ ask_all() {
     if [ "$NAT" = yes ]; then
         ask INTERNAL_IP "This machine's address on the router's network" "$(detect_internal_ip)"
         valid_ipv4 "$INTERNAL_IP" || die "Not an IPv4 address: $INTERNAL_IP"
+        ask_direct
     else
         INTERNAL_IP=
+        DIRECT=no
     fi
 
     ask VPN_PORT "VPN port (UDP)" 443
@@ -271,6 +290,7 @@ review() {
         "Domain name" "${HOST:-(none, use the IP)}" \
         "Public IP" "$PUBLIC_IP" \
         "Behind a router" "$NAT${INTERNAL_IP:+ (this machine: $INTERNAL_IP)}" \
+        "Direct path for VPN devices" "$( [ "$NAT" = yes ] && [ "$PUBLIC_IP" != "$INTERNAL_IP" ] && echo "$DIRECT" || echo "not needed" )" \
         "VPN port (UDP)" "$VPN_PORT" \
         "Web page" "$( [ "$BEHIND_PROXY" = yes ] && echo "behind a web server: 127.0.0.1:$WEB_PORT, path $BASE_PATH" || echo "HTTPS on port $WEB_PORT/tcp" )" \
         "VPN subnet" "$SUBNET" \
@@ -563,6 +583,113 @@ step_firewall() {
     fi
 }
 
+# Behind a router the public address is the router's, not this machine's. A VPN device
+# that calls it (a link or an app that uses the domain name) would be sent out to the
+# router and back in again through its port forwarding ("NAT loopback": slow, and many
+# routers cannot do it). The rule below hands such packets straight to this machine.
+# It sits in its own chain of the nat table, so neither mqvpn-server (which rebuilds its
+# own rules at every start) nor ufw removes it, and a small service puts it back at boot.
+# Not one of the numbered steps: it runs every time, so an install that is already
+# complete can add, change or drop the rule.
+step_direct() {
+    if [ "$NAT" != yes ] || [ "${DIRECT:-no}" != yes ]; then
+        if [ -x "$DIRECT_BIN" ]; then
+            systemctl disable --now mqvpn-direct >/dev/null 2>&1 || true
+            "$DIRECT_BIN" remove >/dev/null 2>&1 || true
+            rm -f "$DIRECT_BIN" "$DIRECT_UNIT" "$DIRECT_CONF"
+            systemctl daemon-reload 2>/dev/null || true
+            ok "Direct path for VPN devices: removed."
+        fi
+        return 0
+    fi
+    if ! command -v iptables >/dev/null 2>&1; then
+        warn "iptables not found: no direct path for VPN devices to $PUBLIC_IP (they go through the router)."
+        return 0
+    fi
+    # The subnet the server really uses: step_server_conf keeps the one of an older server.conf.
+    local subnet
+    subnet=$(awk '/^[[:space:]]*\[/{s=tolower($0)} s ~ /interface/ && /^[[:space:]]*Subnet[[:space:]]*=/{sub(/^[^=]*=[[:space:]]*/,""); print; exit}' "$SERVER_CONF" | tr -d '[:space:]')
+    subnet=${subnet:-$SUBNET}
+    ( umask 077
+      printf 'PUBLIC_IP=%s\nINTERNAL_IP=%s\nSUBNET=%s\n' "$PUBLIC_IP" "$INTERNAL_IP" "$subnet" > "$DIRECT_CONF" )
+    cat > "$DIRECT_BIN" <<'EOF'
+#!/bin/bash
+# mqvpn-direct: VPN devices that call this server's public address reach this machine
+# directly, not out through the router and back in (written by install-mqvpn.sh).
+#   mqvpn-direct apply [NEW_PUBLIC_IP]   set the rule (and remember a new public address)
+#   mqvpn-direct remove                  take the rule away
+#   mqvpn-direct status                  show it
+# The public address changed: run "mqvpn-direct apply NEW_ADDRESS" (e.g. from a DDNS script).
+set -eu
+CONF=/etc/mqvpn-admin/direct.conf
+CHAIN=MQVPN-DIRECT
+ipt() { iptables -w 5 -t nat "$@"; }
+valid_ip() {
+    local o='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ "$1" =~ ^$o\.$o\.$o\.$o$ ]]
+}
+remove() {
+    while ipt -D PREROUTING -j "$CHAIN" 2>/dev/null; do :; done
+    ipt -F "$CHAIN" 2>/dev/null || true
+    ipt -X "$CHAIN" 2>/dev/null || true
+}
+[ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
+case "${1:-}" in
+    apply)
+        [ -f "$CONF" ] || { echo "Missing $CONF" >&2; exit 1; }
+        # shellcheck disable=SC1090
+        . "$CONF"
+        if [ -n "${2:-}" ]; then
+            valid_ip "$2" || { echo "Not an IPv4 address: $2" >&2; exit 1; }
+            if [ "$2" != "$PUBLIC_IP" ]; then
+                PUBLIC_IP=$2
+                ( umask 077
+                  printf 'PUBLIC_IP=%s\nINTERNAL_IP=%s\nSUBNET=%s\n' "$PUBLIC_IP" "$INTERNAL_IP" "$SUBNET" > "$CONF.tmp"
+                  mv "$CONF.tmp" "$CONF" )
+            fi
+        fi
+        valid_ip "$PUBLIC_IP" && valid_ip "$INTERNAL_IP" || { echo "Bad addresses in $CONF" >&2; exit 1; }
+        remove
+        # The public address is on this machine itself (no router in between): nothing to do.
+        if [ "$PUBLIC_IP" = "$INTERNAL_IP" ] || ip -4 -o addr show 2>/dev/null | grep -qF " $PUBLIC_IP/"; then
+            echo "mqvpn-direct: $PUBLIC_IP is an address of this machine; no rule needed."
+            exit 0
+        fi
+        ipt -N "$CHAIN"
+        ipt -A "$CHAIN" -s "$SUBNET" -d "$PUBLIC_IP" -j DNAT --to-destination "$INTERNAL_IP"
+        ipt -I PREROUTING -j "$CHAIN"
+        echo "mqvpn-direct: $SUBNET -> $PUBLIC_IP is delivered to $INTERNAL_IP"
+        ;;
+    remove) remove; echo "mqvpn-direct: rule removed" ;;
+    status) ipt -S "$CHAIN" 2>/dev/null || echo "mqvpn-direct: no rule" ;;
+    *) echo "Usage: mqvpn-direct apply [NEW_PUBLIC_IP] | remove | status" >&2; exit 1 ;;
+esac
+EOF
+    chmod 755 "$DIRECT_BIN"
+    cat > "$DIRECT_UNIT" <<EOF
+[Unit]
+Description=mqvpn: direct path from VPN devices to this server's public address
+After=network-online.target ufw.service netfilter-persistent.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$DIRECT_BIN apply
+ExecStop=$DIRECT_BIN remove
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable mqvpn-direct >/dev/null 2>&1 || true
+    if systemctl restart mqvpn-direct; then
+        ok "Direct path: VPN devices ($subnet) reach $PUBLIC_IP on this machine ($INTERNAL_IP) without the router. New public address later: mqvpn-direct apply NEW_ADDRESS"
+    else
+        warn "The direct path rule could not be set (see: journalctl -u mqvpn-direct). VPN devices reach $PUBLIC_IP through the router."
+    fi
+}
+
 step_check() {
     "$ADMIN_BIN" check -config "$ADMIN_CFG" || die "mqvpn-admin check failed."
     systemctl is-active --quiet mqvpn-server || die "mqvpn-server is not running."
@@ -638,6 +765,11 @@ uninstall() {
     say "Removing mqvpn-admin..."
     systemctl disable --now mqvpn-admin >/dev/null 2>&1 || true
     rm -f "$ADMIN_UNIT" "$ADMIN_BIN"
+    if [ -x "$DIRECT_BIN" ]; then
+        systemctl disable --now mqvpn-direct >/dev/null 2>&1 || true
+        "$DIRECT_BIN" remove >/dev/null 2>&1 || true
+        rm -f "$DIRECT_BIN" "$DIRECT_UNIT" "$DIRECT_CONF"
+    fi
     systemctl daemon-reload 2>/dev/null || true
     if [ "${1:-}" = purge ]; then
         rm -rf "$ADMIN_ETC" "$ADMIN_DATA" "$STATE_DIR" "$INFO_FILE"
@@ -654,6 +786,7 @@ unset "${ANSWER_VARS[@]}" CONTINUE ADMIN_BINARY
 FROM=""
 RESTART=0
 UPDATE=0
+IP_GIVEN=0
 CMD=install
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -661,10 +794,12 @@ while [ $# -gt 0 ]; do
         --uninstall) CMD=uninstall; shift ;;
         --purge) CMD=purge; shift ;;
         --host) [ $# -ge 2 ] || die "--host needs a value (\"\" = use the IP)"; HOST=$2; shift 2 ;;
-        --ip) PUBLIC_IP=${2:?--ip needs a value}; shift 2 ;;
+        --ip) PUBLIC_IP=${2:?--ip needs a value}; IP_GIVEN=1; shift 2 ;;
         --nat) NAT=yes; shift ;;
         --no-nat) NAT=no; INTERNAL_IP=; shift ;;
         --internal-ip) INTERNAL_IP=${2:?--internal-ip needs a value}; NAT=yes; shift 2 ;;
+        --direct) DIRECT=yes; shift ;;
+        --no-direct) DIRECT=no; shift ;;
         --port) VPN_PORT=${2:?--port needs a value}; shift 2 ;;
         --web-port) WEB_PORT=${2:?--web-port needs a value}; shift 2 ;;
         --behind-proxy) BEHIND_PROXY=yes; shift ;;
@@ -735,6 +870,18 @@ fi
 if [ -f "$ANSWERS" ]; then
     load_answers
     say "Found the answers of an earlier run."
+    # The public address may have been changed since with "mqvpn-direct apply".
+    if [ "$IP_GIVEN" = 0 ] && [ -f "$DIRECT_CONF" ]; then
+        PUBLIC_IP=$(sed -n 's/^PUBLIC_IP=//p' "$DIRECT_CONF")
+    fi
+    # A question that the earlier run did not have yet. Without a terminal the
+    # existing install stays as it is.
+    if [ "$NAT" != yes ]; then
+        DIRECT=no
+    else
+        have_tty || DIRECT=${DIRECT:-no}
+        ask_direct
+    fi
 else
     ask_all
 fi
@@ -771,5 +918,6 @@ for i in "${!STEPS[@]}"; do
     [ -f "$ANSWERS" ] && load_answers
     grep -qx "$n" "$DONE" || echo "$n" >> "$DONE"
 done
+step_direct
 summary
 forget_passwords

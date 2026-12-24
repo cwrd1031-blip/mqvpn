@@ -18,7 +18,7 @@ once through the server's control API (`[Control] Listen = 127.0.0.1:9090`).
 On an Ubuntu or Debian server, as root:
 
 ```sh
-curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.1/install-mqvpn.sh -o install-mqvpn.sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.2/install-mqvpn.sh -o install-mqvpn.sh
 sudo bash install-mqvpn.sh
 ```
 
@@ -44,6 +44,35 @@ steadier than with mqvpn's own default, `bbr2`. A `CC` line that is already
 there is kept, by an install and by `update`; to use `bbr2`, write `CC = bbr2`.
 `update` restarts the VPN server when it adds the line or installs a newer
 mqvpn; devices reconnect in about 10 seconds.
+
+## Behind a router: direct path to the public address
+
+Behind a router (`--nat`, the default) the public address belongs to the router.
+A VPN device that calls it, for example through the domain name, would be sent
+out to the router and back in through its port forwarding (NAT loopback), which
+is slow and which many routers cannot do. The installer therefore asks whether
+to add a direct path (default yes; `--direct` / `--no-direct` answer in
+advance): packets from the VPN subnet to the public address are handed straight
+to this machine.
+
+- The rule is a DNAT in its own chain `MQVPN-DIRECT` of the iptables `nat` table,
+  so mqvpn-server (which rebuilds its own rules at every start) and ufw leave it
+  alone; `mqvpn-direct.service` sets it at boot.
+- It serves devices that send such packets into the VPN, like the Android app. The
+  Linux client keeps the server's address outside the VPN, so nothing changes there.
+- It covers every port. Ports that the router forwards to another machine, or to
+  a different port number, stop working for VPN devices that call the public
+  address; use `--no-direct` then.
+- It gives VPN devices no access they did not have: they can already reach this
+  machine at its VPN and LAN addresses. That includes ports the router does not
+  forward, so use a firewall (ufw) for services that VPN devices must not reach.
+- An existing install: run the installer again; it asks this question and leaves
+  the finished steps alone. Without a terminal, add `--direct`. `update` does not
+  add or change the direct path.
+- The public address changed: `sudo mqvpn-direct apply NEW_ADDRESS` (for example
+  from a DDNS script), or run the installer again with `--ip NEW_ADDRESS`.
+  `mqvpn-direct status` shows the rule, `mqvpn-direct remove` takes it away until
+  the next boot; to drop it for good, run the installer again with `--no-direct`.
 
 ## HTTPS
 
