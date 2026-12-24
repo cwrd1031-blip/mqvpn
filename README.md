@@ -18,7 +18,7 @@ platforms) see the [official README](https://github.com/mqvpn/mqvpn#readme) and 
 On an Ubuntu or Debian server, as root:
 
 ```sh
-curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.0/install-mqvpn.sh -o install-mqvpn.sh
+curl -fsSL https://github.com/cwrd1031-blip/mqvpn/releases/download/admin-v0.1.4/install-mqvpn.sh -o install-mqvpn.sh
 sudo bash install-mqvpn.sh
 ```
 
@@ -34,8 +34,10 @@ behind a router, the ports to forward. The summary is also saved in `/root/mqvpn
 
 ## Build
 
-- Android app: `.github/workflows/wifi-apk.yml` builds and signs the APK on every push to `wifi-only` and publishes it
-  as a release `v<version>-b<run>`.
+- Android app: `.github/workflows/wifi-apk.yml` runs the tests of the C core, the SDK and the app, then builds and signs
+  the APK and publishes it as a release `v<version>-b<run>`. It runs on a push to `wifi-only` that changes the app or the
+  core; a push that only changes `admin/`, `.md` files or the workflows of this branch builds no APK (start it by hand
+  under Actions then).
 - mqvpn-admin: `.github/workflows/admin-release.yml` builds `admin/` for Linux amd64 and arm64 and publishes the
   release `admin-v<admin/VERSION>` with the installer. Development: `cd admin && go test ./... && go build ./cmd/mqvpn-admin`.
 
