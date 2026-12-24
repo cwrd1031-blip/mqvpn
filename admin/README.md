@@ -45,6 +45,30 @@ there is kept, by an install and by `update`; to use `bbr2`, write `CC = bbr2`.
 `update` restarts the VPN server when it adds the line or installs a newer
 mqvpn; devices reconnect in about 10 seconds.
 
+## FEC (experimental)
+
+The installer asks "Use FEC on the VPN?" (default no; `--fec` / `--no-fec` answer
+in advance). Yes writes `Scheduler = backup_fec` under `[Multipath]` in
+server.conf: for every three download packets the server sends one repair packet,
+on the second connection, so a device can rebuild a lost packet by itself.
+
+- It covers downloads (server to device) only. Uploads follow the device's own
+  setting.
+- Both ends must use `backup_fec`. A Linux client can (`Scheduler = backup_fec`);
+  the mqvpn Wi-Fi app cannot yet, so it gets no repair data.
+- A device without it still connects, but its downloads no longer add up two
+  connections, and the scheduler it asks for (the app's split choice) is not
+  applied to downloads. In our test with two 30 Mbps links, downloads went from
+  54 to 30 Mbps.
+- With FEC on both ends the same test gave 34 Mbps: the second connection carries
+  repair data, not extra speed.
+- The answer replaces the `Scheduler` line that is there; `--no-fec` turns
+  `backup_fec` back into `wlb` and leaves any other scheduler alone. If the server
+  does not start with the new setting, the earlier server.conf is put back.
+- An existing install: run the installer again, with `--fec` or `--no-fec` if you
+  answered before. Without a terminal and without these options, and with `update`,
+  the `Scheduler` line stays as it is.
+
 ## Behind a router: direct path to the public address
 
 Behind a router (`--nat`, the default) the public address belongs to the router.

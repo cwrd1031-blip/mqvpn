@@ -56,6 +56,9 @@ answered in advance with an option; the others are asked.
   --internal-ip ADDR   this machine's address on the router's network
   --direct | --no-direct   behind a router: VPN devices that call the public address reach
                        this machine directly, not through the router (asked; default: yes)
+  --fec | --no-fec     experimental: repair data for downloads (server scheduler backup_fec);
+                       only for clients that use backup_fec too, slower downloads for all
+                       others (asked; default: no, or what server.conf already has)
   --port N             VPN port, UDP (default 443)
   --web-port N         web port, TCP (default 443)
   --behind-proxy       run the web page behind an existing web server (nginx)
@@ -152,7 +155,7 @@ detect_internal_ip() {
 # ---------- answers ----------
 ANSWER_VARS=(HOST PUBLIC_IP NAT INTERNAL_IP VPN_PORT WEB_PORT BEHIND_PROXY BASE_PATH SUBNET
              ADMIN_USER ADMIN_PASSWORD ADMIN_PASSWORD_GENERATED ENROLL ENROLL_USER ENROLL_PASSWORD
-             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL DIRECT)
+             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL DIRECT FEC FEC_DONE)
 
 save_answers() {
     mkdir -p "$STATE_DIR"
@@ -186,6 +189,20 @@ ask_direct() {
         echo "  need those. If the router forwards ports only to this server, nothing is lost."
     fi
     yesno DIRECT "Add the direct path for VPN devices?" y
+}
+
+ask_fec() {
+    # The default is what server.conf says now, so Enter (or no terminal) changes nothing.
+    local def=n
+    if [ "$(conf_scheduler)" = backup_fec ]; then def=y; fi
+    if [ -z "${FEC:-}" ]; then
+        echo "  FEC (experimental) sends repair data along with downloads, so a device can rebuild"
+        echo "  lost packets by itself. It works only for clients that use the scheduler backup_fec"
+        echo "  too; the mqvpn Wi-Fi app cannot do that yet. For all other devices it only has a"
+        echo "  cost: downloads no longer add up Wi-Fi and 4G, and the app's choice of how to split"
+        echo "  the traffic is ignored for downloads."
+    fi
+    yesno FEC "Use FEC on the VPN?" "$def"
 }
 
 ask_all() {
@@ -235,6 +252,8 @@ ask_all() {
         BASE_PATH=/
     fi
     valid_port "$WEB_PORT" || die "The port must be 1-65535: $WEB_PORT"
+
+    ask_fec
 
     ask SUBNET "VPN subnet" 10.0.0.0/24
     valid_subnet "$SUBNET" || die "Not an IPv4 subnet from /16 to /30: $SUBNET"
@@ -295,6 +314,7 @@ review() {
         "Behind a router" "$NAT${INTERNAL_IP:+ (this machine: $INTERNAL_IP)}" \
         "Direct path for VPN devices" "$( [ "$NAT" = yes ] && [ "$PUBLIC_IP" != "$INTERNAL_IP" ] && echo "$DIRECT" || echo "not needed" )" \
         "VPN port (UDP)" "$VPN_PORT" \
+        "FEC (experimental)" "$FEC" \
         "Web page" "$( [ "$BEHIND_PROXY" = yes ] && echo "behind a web server: 127.0.0.1:$WEB_PORT, path $BASE_PATH" || echo "HTTPS on port $WEB_PORT/tcp" )" \
         "VPN subnet" "$SUBNET" \
         "Admin" "$ADMIN_USER / $mask_a" \
@@ -389,6 +409,25 @@ conf_default_cc() { # CC = bbr under [Multipath], unless a CC line is there; ret
         END { if (!done) print "\n[Multipath]\nCC = bbr" }' "$SERVER_CONF" > "$SERVER_CONF.tmp" \
         && chmod 600 "$SERVER_CONF.tmp" && mv "$SERVER_CONF.tmp" "$SERVER_CONF" \
         || die "Writing $SERVER_CONF failed."
+}
+
+conf_scheduler() { # the Scheduler of [Multipath] in server.conf; empty = no line
+    [ -f "$SERVER_CONF" ] || return 0
+    awk '/^[[:space:]]*\[/{s=tolower($0); gsub(/[[:space:]\[\]]/, "", s)}
+        s=="multipath" && tolower($0) ~ /^[[:space:]]*scheduler[[:space:]]*=/{
+            v=$0; sub(/^[^=]*=/, "", v); sub(/[#;].*/, "", v); gsub(/[[:space:]]/, "", v); r=tolower(v)}
+        END{print r}' "$SERVER_CONF"
+}
+
+conf_set_scheduler() { # conf_set_scheduler NAME: one Scheduler line under [Multipath]
+    awk -v name="$1" '
+        /^[[:space:]]*\[/ { sec=tolower($0); gsub(/[[:space:]\[\]]/, "", sec); print
+            if (sec=="multipath" && !done) { print "Scheduler = " name; done=1 }
+            next }
+        sec=="multipath" && tolower($0) ~ /^[[:space:]]*scheduler[[:space:]]*=/ { next }
+        { print }
+        END { if (!done) print "\n[Multipath]\nScheduler = " name }' "$SERVER_CONF" > "$SERVER_CONF.tmp" \
+        && chmod 600 "$SERVER_CONF.tmp" && mv "$SERVER_CONF.tmp" "$SERVER_CONF"
 }
 
 step_server_conf() {
@@ -584,6 +623,42 @@ step_firewall() {
     else
         ok "No active ufw firewall; nothing to open here. Check your provider's firewall too."
     fi
+}
+
+server_has_fec() { # asks the running server; a build without FEC would silently use minrtt
+    local reply=""
+    exec 3<>"/dev/tcp/${CONTROL_ADDR%:*}/${CONTROL_ADDR##*:}" || return 1
+    printf '{"cmd":"get_info"}\n' >&3
+    read -r -t 5 reply <&3 || true
+    exec 3>&-
+    [[ "$reply" =~ \"fec_enabled\":[[:space:]]*1 ]]
+}
+
+# Like step_direct not one of the numbered steps, so that a complete install can still
+# turn FEC on or off. Once done, server.conf decides: a later run without --fec or
+# --no-fec leaves the Scheduler line alone.
+step_fec() {
+    local cur want bk
+    cur=$(conf_scheduler)
+    want=$cur
+    if [ "$FEC" = yes ]; then want=backup_fec; elif [ "$cur" = backup_fec ]; then want=wlb; fi
+    if [ "$want" != "$cur" ]; then
+        bk="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-before-fec"
+        cp -p "$SERVER_CONF" "$bk"
+        conf_set_scheduler "$want" || die "Writing $SERVER_CONF failed."
+        say "FEC $FEC: scheduler ${cur:-(default)} -> $want. Restarting mqvpn-server (devices reconnect in about 10 seconds)..."
+        if systemctl restart mqvpn-server && wait_control && { [ "$FEC" != yes ] || server_has_fec; }; then
+            ok "Scheduler = $want in server.conf. Backup: $bk"
+        else
+            cp -p "$bk" "$SERVER_CONF"
+            systemctl restart mqvpn-server && wait_control \
+                || die "mqvpn-server does not start, also not with the earlier server.conf. See: journalctl -u mqvpn-server -n 50"
+            warn "mqvpn-server did not accept Scheduler = $want (or was built without FEC). The earlier server.conf is back; FEC was not changed."
+            return 0
+        fi
+    fi
+    FEC_DONE=1
+    save_answers
 }
 
 # Behind a router the public address is the router's, not this machine's. A VPN device
@@ -790,6 +865,7 @@ FROM=""
 RESTART=0
 UPDATE=0
 IP_GIVEN=0
+FEC_GIVEN=0
 CMD=install
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -803,6 +879,8 @@ while [ $# -gt 0 ]; do
         --internal-ip) INTERNAL_IP=${2:?--internal-ip needs a value}; NAT=yes; shift 2 ;;
         --direct) DIRECT=yes; shift ;;
         --no-direct) DIRECT=no; shift ;;
+        --fec) FEC=yes; FEC_GIVEN=1; shift ;;
+        --no-fec) FEC=no; FEC_GIVEN=1; shift ;;
         --port) VPN_PORT=${2:?--port needs a value}; shift 2 ;;
         --web-port) WEB_PORT=${2:?--web-port needs a value}; shift 2 ;;
         --behind-proxy) BEHIND_PROXY=yes; shift ;;
@@ -842,6 +920,7 @@ fi
 if [ "$CMD" = update ]; then
     [ -f "$ANSWERS" ] || die "Nothing to update: run the installer first."
     load_answers
+    if [ "$FEC_GIVEN" = 1 ]; then warn "update does not change FEC; run the installer without \"update\" for that."; fi
     say "Updating mqvpn-admin to $ADMIN_VERSION (and mqvpn to $MQVPN_VERSION if older)..."
     step_preflight
     cp -a "$ADMIN_CFG" "$ADMIN_CFG.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
@@ -885,9 +964,15 @@ if [ -f "$ANSWERS" ]; then
         have_tty || DIRECT=${DIRECT:-no}
         ask_direct
     fi
+    if [ "$FEC_GIVEN" = 0 ] && [ -n "${FEC_DONE:-}" ]; then
+        # Set in an earlier run; server.conf may have been edited since, and it decides.
+        if [ "$(conf_scheduler)" = backup_fec ]; then FEC=yes; else FEC=no; fi
+    fi
+    ask_fec
 else
     ask_all
 fi
+FEC_DONE=
 review
 yesno CONTINUE "Proceed with installation?" y
 [ "$CONTINUE" = yes ] || die "Stopped. Nothing was changed."
@@ -921,6 +1006,7 @@ for i in "${!STEPS[@]}"; do
     [ -f "$ANSWERS" ] && load_answers
     grep -qx "$n" "$DONE" || echo "$n" >> "$DONE"
 done
+step_fec
 step_direct
 summary
 forget_passwords
