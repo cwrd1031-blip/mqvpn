@@ -53,6 +53,7 @@ class SettingsRepository @Inject constructor(
         val SERVER_PIN = stringPreferencesKey("server_pin")
         val PMTUD = booleanPreferencesKey("pmtud")
         val DNS_SERVERS = stringPreferencesKey("dns_servers")
+        val CONGESTION_CONTROL = stringPreferencesKey("congestion_control")
         val SCHEMA = intPreferencesKey("settings_schema_version")
     }
 
@@ -109,6 +110,7 @@ class SettingsRepository @Inject constructor(
                 serverPin = prefs[Keys.SERVER_PIN] ?: defaults.serverPin,
                 pmtud = prefs[Keys.PMTUD] ?: defaults.pmtud,
                 dnsServers = prefs[Keys.DNS_SERVERS] ?: defaults.dnsServers,
+                congestionControl = prefs[Keys.CONGESTION_CONTROL] ?: defaults.congestionControl,
             )
         }
 
@@ -137,6 +139,7 @@ class SettingsRepository @Inject constructor(
             prefs[Keys.BACKUP_PATHS] = newSettings.backupPaths
             prefs[Keys.PMTUD] = newSettings.pmtud
             prefs[Keys.DNS_SERVERS] = newSettings.dnsServers
+            prefs[Keys.CONGESTION_CONTROL] = newSettings.congestionControl
         }
     }
 }

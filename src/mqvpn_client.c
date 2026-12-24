@@ -3074,6 +3074,18 @@ cli_start_connection(mqvpn_client_t *c)
         .hybrid = c->config.hybrid.enabled != 0,
     };
     mqvpn_build_conn_settings(&cs_input, &cs);
+    /* Read back from the built settings, so this names what xquic really uses.
+     * BBR and BBR2 leave xqc_cong_ctl_init NULL; only xqc_cong_ctl_init_bbr
+     * tells them apart. */
+    const char *cc_name = "other";
+    if (cs.cong_ctrl_callback.xqc_cong_ctl_init_bbr == xqc_bbr2_cb.xqc_cong_ctl_init_bbr)
+        cc_name = "bbr2";
+    else if (cs.cong_ctrl_callback.xqc_cong_ctl_init_bbr ==
+             xqc_bbr_cb.xqc_cong_ctl_init_bbr)
+        cc_name = "bbr";
+    else if (cs.cong_ctrl_callback.xqc_cong_ctl_init == xqc_cubic_cb.xqc_cong_ctl_init)
+        cc_name = "cubic";
+    LOG_I(c, "congestion control: %s", cc_name);
     /* Read back from the built settings, so this is the flag set xquic is
      * handed. The "bbr2 flags: " line is byte-identical on both endpoints. */
     if (!c->bbr2_flags_logged &&

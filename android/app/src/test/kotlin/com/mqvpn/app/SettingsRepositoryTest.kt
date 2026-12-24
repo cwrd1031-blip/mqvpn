@@ -112,6 +112,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
+            congestionControl = "CUBIC",
         )
 
         repo.save(nonDefault)
@@ -274,6 +275,7 @@ class SettingsRepositoryTest {
             scheduler = "WLB",
             pmtud = true,
             dnsServers = "9.9.9.9, 2620:fe::fe",
+            congestionControl = "CUBIC",
         )
 
         repo.save(nonDefault)

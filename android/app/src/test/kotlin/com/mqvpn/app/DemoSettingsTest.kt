@@ -191,6 +191,27 @@ class DemoSettingsTest {
     }
 
     @Test
+    fun `congestion control defaults to bbr2 and each choice reaches the config`() {
+        assertEquals(MqvpnConfig.CongestionControl.BBR2, DemoSettings().toMqvpnConfig().cc)
+        MqvpnConfig.CongestionControl.entries.forEach { cc ->
+            assertEquals(cc, DemoSettings(congestionControl = cc.name).toMqvpnConfig().cc)
+        }
+    }
+
+    @Test
+    fun `congestion control falls back to bbr2 on unknown name`() {
+        assertEquals(MqvpnConfig.CongestionControl.BBR2, DemoSettings(congestionControl = "NOT_A_REAL_CC").toMqvpnConfig().cc)
+    }
+
+    @Test
+    fun `redundant mode uses bbr whatever congestion control is chosen`() {
+        MqvpnConfig.CongestionControl.entries.forEach { cc ->
+            val s = DemoSettings(redundantEnabled = true, congestionControl = cc.name)
+            assertEquals(MqvpnConfig.CongestionControl.BBR, s.toMqvpnConfig().cc)
+        }
+    }
+
+    @Test
     fun `blank redundantPorts is valid and maps to empty`() {
         val s = DemoSettings(serverAddress = "h", redundantEnabled = true, redundantPorts = "")
         assertTrue(s.redundantPortsValid())

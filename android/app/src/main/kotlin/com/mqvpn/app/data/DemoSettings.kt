@@ -40,6 +40,8 @@ data class DemoSettings(
     val pmtud: Boolean = false,
     /** The tunnel's DNS servers as typed, comma-separated; blank = the [MqvpnConfig] default. */
     val dnsServers: String = "",
+    /** How fast each connection sends; [redundantEnabled] always uses BBR instead. */
+    val congestionControl: String = MqvpnConfig.CongestionControl.BBR2.name,
 ) {
     enum class SchedulerChoice { DEFAULT, MIN_RTT, WLB, FAILOVER }
 
@@ -53,6 +55,10 @@ data class DemoSettings(
     fun hybridTcpModeEnum(): MqvpnConfig.HybridTcpMode =
         MqvpnConfig.HybridTcpMode.entries.firstOrNull { it.name == hybridTcpMode }
             ?: MqvpnConfig.HybridTcpMode.AUTO
+
+    fun congestionControlEnum(): MqvpnConfig.CongestionControl =
+        MqvpnConfig.CongestionControl.entries.firstOrNull { it.name == congestionControl }
+            ?: MqvpnConfig.CongestionControl.BBR2
 
     fun parsedReorderPorts(): List<Int> =
         reorderPorts.split(",")
@@ -122,7 +128,7 @@ data class DemoSettings(
             },
             requestServerScheduler = schedulerChoice() != SchedulerChoice.DEFAULT,
             // bbr2 slows a path down after random losses, which can leave it too slow for its full copy.
-            cc = if (redundantEnabled) MqvpnConfig.CongestionControl.BBR else MqvpnConfig.CongestionControl.BBR2,
+            cc = if (redundantEnabled) MqvpnConfig.CongestionControl.BBR else congestionControlEnum(),
         )
         return if (dns.isEmpty()) config else config.copy(dnsServers = dns)
     }

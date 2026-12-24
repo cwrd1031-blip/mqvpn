@@ -1,5 +1,6 @@
 name: Wi-Fi APK
 
+# TEST branch claude/cc-test: publishes a prerelease that is never "latest".
 # Builds this branch's Android app. With the signing secrets set
 # (MQVPN_WIFI_KEYSTORE_B64, MQVPN_WIFI_KEYSTORE_PASSWORD) the APK is signed with the
 # owner's key and published as a release; without them an unsigned APK goes to a draft.
@@ -7,7 +8,7 @@ name: Wi-Fi APK
 on:
   workflow_dispatch:
   push:
-    branches: [wifi-only]
+    branches: [claude/cc-test]
     # The web admin has its own workflow (admin-release.yml).
     paths-ignore:
       - 'admin/**'
@@ -48,6 +49,10 @@ jobs:
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Set up signing key
         env:
@@ -96,14 +101,15 @@ jobs:
             cp "$APK" "$OUT"
             SUM=$(sha256sum "$OUT" | cut -d' ' -f1)
             gh release create "v${VNAME}-b${{ github.run_number }}" --target "${{ github.sha }}" \
-              --title "mqvpn Wi-Fi ${VNAME} (build ${{ github.run_number }})" \
-              --notes "Android app with **VPN only on Wi-Fi** and **Scan QR code** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
+              --prerelease --latest=false \
+              --title "TEST mqvpn Wi-Fi ${VNAME} (build ${{ github.run_number }})" \
+              --notes "**TEST build, not for general use.** Adds Settings > Advanced > Congestion control (BBR2, BBR, CUBIC) to compare speeds. Branch claude/cc-test, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
               "$OUT"
           else
             APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
             cp "$APK" mqvpn-wifi-unsigned.apk
             gh release create "wifi-build-${{ github.run_number }}" --draft --target "${{ github.sha }}" \
               --title "mqvpn Wi-Fi build ${{ github.run_number }} (unsigned)" \
-              --notes "Branch wifi-only, commit ${SHORT}. Unsigned: sign before installing." \
+              --notes "Branch claude/cc-test, commit ${SHORT}. Unsigned: sign before installing." \
               mqvpn-wifi-unsigned.apk
           fi
