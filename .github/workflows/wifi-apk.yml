@@ -25,11 +25,44 @@ env:
   CERT_SHA256: "b019efae5fd6687d71a4825f8076bdf6a768602ac82e8ffd88fe0126327c5cd7"
 
 jobs:
+  # The tunnel code the app carries is the C core: its tests must pass before an APK goes out.
+  core-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y satisfy "$(sed -n 's/^Build-Depends: *//p' packaging/build-deps.control)" iptables python3
+
+      - name: Build BoringSSL and xquic
+        run: |
+          cmake -S third_party/xquic/third_party/boringssl -B third_party/xquic/third_party/boringssl/build \
+                -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC"
+          make -C third_party/xquic/third_party/boringssl/build -j$(nproc) ssl crypto
+          mkdir -p third_party/xquic/build && cd third_party/xquic/build
+          cmake -DCMAKE_BUILD_TYPE=Release $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") ..
+          make -j$(nproc)
+
+      - name: Build mqvpn
+        run: |
+          mkdir -p build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
+          make -j$(nproc)
+
+      - name: Unit tests
+        run: cd build && ctest --output-on-failure
+
   build:
+    needs: core-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
 
@@ -44,16 +77,16 @@ jobs:
           scripts/build_android.sh --abi arm64-v8a --ndk "$ANDROID_HOME/ndk/${NDK_VERSION}" | tail -40
           scripts/stage_apk_license_assets.sh
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
-      - name: Unit tests
+      - name: Unit tests (app and SDK modules)
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Set up signing key
         env:
@@ -103,7 +136,7 @@ jobs:
             SUM=$(sha256sum "$OUT" | cut -d' ' -f1)
             gh release create "v${VNAME}-b${{ github.run_number }}" --target "${{ github.sha }}" \
               --title "mqvpn Wi-Fi ${VNAME} (build ${{ github.run_number }})" \
-              --notes "Android app with **VPN only on Wi-Fi** and **Scan QR code** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
+              --notes "Android app with **VPN only on Wi-Fi**, **Scan QR code**, **Sign in with account**, a choice of congestion control and optional **error correction (FEC) on uploads** (see WIFI-ONLY.md). Branch wifi-only, commit ${SHORT}. Package org.mqvpn.app.wifi, arm64 only. SHA-256: ${SUM}" \
               "$OUT"
           else
             APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
