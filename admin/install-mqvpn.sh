@@ -72,7 +72,8 @@ answered in advance with an option; the others are asked.
   --approval | --no-approval   new devices wait for approval (default: no)
   --enroll-limit N     new devices per day, 0 = no limit (default 10)
   --email ADDR         e-mail for Let's Encrypt ("" = none)
-  --admin-binary FILE  use this mqvpn-admin binary instead of downloading it
+  --admin-binary FILE  use this mqvpn-admin binary instead of downloading it; it is kept by
+                       later runs and by update ("release" = back to the published one)
   --from N             run again from step N
   --restart            forget the saved answers and progress, ask everything again
   -y, --yes            do not ask "Proceed with installation?"
@@ -155,7 +156,7 @@ detect_internal_ip() {
 # ---------- answers ----------
 ANSWER_VARS=(HOST PUBLIC_IP NAT INTERNAL_IP VPN_PORT WEB_PORT BEHIND_PROXY BASE_PATH SUBNET
              ADMIN_USER ADMIN_PASSWORD ADMIN_PASSWORD_GENERATED ENROLL ENROLL_USER ENROLL_PASSWORD
-             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL DIRECT FEC FEC_DONE)
+             ENROLL_PASSWORD_GENERATED APPROVAL ENROLL_LIMIT ACME_EMAIL DIRECT FEC FEC_DONE ADMIN_CUSTOM)
 
 save_answers() {
     mkdir -p "$STATE_DIR"
@@ -232,6 +233,8 @@ ask_all() {
     if [ "$NAT" = yes ]; then
         ask INTERNAL_IP "This machine's address on the router's network" "$(detect_internal_ip)"
         valid_ipv4 "$INTERNAL_IP" || die "Not an IPv4 address: $INTERNAL_IP"
+        # Without a terminal and without --direct nothing is added.
+        have_tty || DIRECT=${DIRECT:-no}
         ask_direct
     else
         INTERNAL_IP=
@@ -468,9 +471,22 @@ wait_control() {
     return 1
 }
 
+admin_is_custom() { # installed with --admin-binary, or its version is not a plain release number
+    [ -x "$ADMIN_BIN" ] || return 1
+    [ "${ADMIN_CUSTOM:-}" = yes ] && return 0
+    local v; v=$("$ADMIN_BIN" version 2>/dev/null) || return 1
+    [[ -n "$v" && ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
 step_admin_binary() {
+    if [ -z "${ADMIN_BINARY:-}" ] && admin_is_custom; then
+        ok "mqvpn-admin $("$ADMIN_BIN" version) is a custom binary; keeping it. (--admin-binary FILE replaces it, --admin-binary release installs the published one.)"
+        return 0
+    fi
     local a tmp; a=$(arch); tmp=$(mktemp -d)
-    if [ -n "${ADMIN_BINARY:-}" ]; then
+    ADMIN_CUSTOM=no
+    if [ -n "${ADMIN_BINARY:-}" ] && [ "$ADMIN_BINARY" != release ]; then
+        ADMIN_CUSTOM=yes
         [ -f "$ADMIN_BINARY" ] || die "No such file: $ADMIN_BINARY"
         cp "$ADMIN_BINARY" "$tmp/mqvpn-admin"
     else
@@ -488,6 +504,7 @@ step_admin_binary() {
     "$tmp/mqvpn-admin" version >/dev/null || die "The mqvpn-admin binary does not run on this machine."
     install -m 755 "$tmp/mqvpn-admin" "$ADMIN_BIN"
     rm -rf "$tmp"
+    save_answers
     ok "mqvpn-admin $("$ADMIN_BIN" version) installed in $ADMIN_BIN."
 }
 
@@ -495,6 +512,27 @@ json_str() { # JSON string literal
     local s=$1
     s=${s//\\/\\\\}; s=${s//\"/\\\"}
     printf '"%s"' "$s"
+}
+
+conf_keep_extra() { # conf_keep_extra OLD NEW: copy the settings that only OLD has (a custom mqvpn-admin may add some)
+    if ! command -v python3 >/dev/null 2>&1; then
+        warn "python3 not found: settings in $ADMIN_CFG that this installer does not know are only in its backup."
+        return 0
+    fi
+    python3 -I - "$1" "$2" <<'EOF' || warn "The earlier $ADMIN_CFG could not be read; settings this installer does not know are only in its backup."
+import json, sys
+old_path, new_path = sys.argv[1:]
+with open(old_path, encoding="utf-8") as f:
+    old = json.load(f)
+with open(new_path, encoding="utf-8") as f:
+    new = json.load(f)
+extra = {k: v for k, v in old.items() if k not in new}
+if extra:
+    new.update(extra)
+    text = json.dumps(new, indent=2, ensure_ascii=False) + "\n"
+    with open(new_path, "w", encoding="utf-8") as f:
+        f.write(text)
+EOF
 }
 
 step_admin_config() {
@@ -548,6 +586,7 @@ step_admin_config() {
   "require_approval": $approval
 }
 EOF
+      if [ -f "$ADMIN_CFG" ]; then conf_keep_extra "$ADMIN_CFG" "$ADMIN_CFG.tmp"; fi
       mv "$ADMIN_CFG.tmp" "$ADMIN_CFG" )
     if [ -n "${ADMIN_PASSWORD:-}" ]; then
         printf '%s\n' "$ADMIN_PASSWORD" | "$ADMIN_BIN" passwd -config "$ADMIN_CFG" >/dev/null 2>&1 || die "Setting the admin password failed."
@@ -625,13 +664,15 @@ step_firewall() {
     fi
 }
 
-server_has_fec() { # asks the running server; a build without FEC would silently use minrtt
+server_has_fec() {
+    # asks the running server: a build without FEC answers "fec not built" (and would use
+    # minrtt). Not get_build_info: its fec_enabled is 0 in the 0.25.0 packages, which have FEC.
     local reply=""
     exec 3<>"/dev/tcp/${CONTROL_ADDR%:*}/${CONTROL_ADDR##*:}" || return 1
-    printf '{"cmd":"get_info"}\n' >&3
+    printf '{"cmd":"get_all_fec_stats"}\n' >&3
     read -r -t 5 reply <&3 || true
     exec 3>&-
-    [[ "$reply" =~ \"fec_enabled\":[[:space:]]*1 ]]
+    [[ "$reply" == *'"ok":true'* ]]
 }
 
 # Like step_direct not one of the numbered steps, so that a complete install can still
@@ -984,6 +1025,11 @@ if [ -n "$FROM" ]; then
     awk -v n="$FROM" '$1 < n' "$DONE" > "$DONE.tmp" && mv "$DONE.tmp" "$DONE"
 fi
 
+# A binary given now is installed (and mqvpn-admin restarted) also when those steps are done.
+if [ -n "${ADMIN_BINARY:-}" ] && { [ "$ADMIN_BINARY" = release ] || ! cmp -s "$ADMIN_BINARY" "$ADMIN_BIN"; }; then
+    awk '$1 != 4 && $1 != 6' "$DONE" > "$DONE.tmp" && mv "$DONE.tmp" "$DONE"
+fi
+
 for i in "${!STEPS[@]}"; do
     n=$((i + 1))
     if grep -qx "$n" "$DONE" && [ "$n" -ne 1 ]; then
@@ -1002,7 +1048,8 @@ for i in "${!STEPS[@]}"; do
         echo "${C_R}Step $n failed.${C_0} Fix the problem above, then run the same command again." >&2
         exit 1
     fi
-    # step_server_conf may adopt the existing subnet.
+    # step_server_conf may adopt the existing subnet; step_admin_binary sets ADMIN_CUSTOM.
+    ADMIN_CUSTOM=
     [ -f "$ANSWERS" ] && load_answers
     grep -qx "$n" "$DONE" || echo "$n" >> "$DONE"
 done

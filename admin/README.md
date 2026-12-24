@@ -45,6 +45,14 @@ there is kept, by an install and by `update`; to use `bbr2`, write `CC = bbr2`.
 `update` restarts the VPN server when it adds the line or installs a newer
 mqvpn; devices reconnect in about 10 seconds.
 
+## Your own mqvpn-admin binary
+
+`--admin-binary FILE` installs that file instead of the published one, also on an
+install that is already complete. Later runs and `update` keep it (as they do any
+binary whose version is not a plain number, such as `0.1.1-abc`); `update` then
+updates only mqvpn. `--admin-binary release` goes back to the published one.
+Settings in config.json that the installer does not know are kept (needs python3).
+
 ## FEC (experimental)
 
 The installer asks "Use FEC on the VPN?" (default no; `--fec` / `--no-fec` answer
@@ -76,8 +84,8 @@ A VPN device that calls it, for example through the domain name, would be sent
 out to the router and back in through its port forwarding (NAT loopback), which
 is slow and which many routers cannot do. The installer therefore asks whether
 to add a direct path (default yes; `--direct` / `--no-direct` answer in
-advance): packets from the VPN subnet to the public address are handed straight
-to this machine.
+advance; without a terminal and without `--direct` it is not added): packets
+from the VPN subnet to the public address are handed straight to this machine.
 
 - The rule is a DNAT in its own chain `MQVPN-DIRECT` of the iptables `nat` table,
   so mqvpn-server (which rebuilds its own rules at every start) and ufw leave it
