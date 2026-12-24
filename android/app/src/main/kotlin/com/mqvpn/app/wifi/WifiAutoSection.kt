@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mqvpn.app.ui.components.Hairline
 import com.mqvpn.app.ui.components.SectionLabel
 import com.mqvpn.app.ui.components.ToggleRow
@@ -47,6 +48,7 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
     var systemAlwaysOn by remember { mutableStateOf(MyVpnService.systemAlwaysOn()) }
     var batteryOk by remember { mutableStateOf(WifiAuto.ignoresBatteryOptimizations(ctx)) }
     var warningHidden by remember { mutableStateOf(WifiAuto.isBatteryWarningHidden(ctx)) }
+    val watcher by WifiAutoService.statusText.collectAsStateWithLifecycle()
     fun refresh() {
         batteryOk = WifiAuto.ignoresBatteryOptimizations(ctx)
         systemAlwaysOn = MyVpnService.systemAlwaysOn()
@@ -109,6 +111,15 @@ fun WifiAutoSection(card: @Composable (@Composable () -> Unit) -> Unit) {
                     if (v && !WifiAuto.ignoresBatteryOptimizations(ctx)) {
                         runCatching { ctx.startActivity(WifiAuto.batteryOptimizationIntent(ctx)) }
                     }
+                }
+                // The same line as the watcher's notification, for when that one is hidden or not allowed.
+                val now = watcher
+                if (on && now != null) {
+                    Text(
+                        "Now: $now", color = c.t2, fontSize = 11.sp, lineHeight = 15.sp,
+                        modifier = Modifier.padding(top = if (warn) 8.dp else 0.dp, bottom = 8.dp),
+                    )
+                    if (warn) Hairline()
                 }
                 if (warn) {
                     Column(Modifier.padding(vertical = 8.dp)) {

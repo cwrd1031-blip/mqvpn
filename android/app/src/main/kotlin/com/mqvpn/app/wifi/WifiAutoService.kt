@@ -33,6 +33,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -57,6 +60,7 @@ class WifiAutoService : Service() {
     private var retry: Job? = null
     private var disconnectJob: Job? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,10 +70,22 @@ class WifiAutoService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Wi-Fi auto-connect", NotificationManager.IMPORTANCE_MIN),
         )
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, status("Watching Wi-Fi"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this, NOTIFICATION_ID, status("Watching Wi-Fi"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } catch (e: Exception) {
+            // Android 12+ refuses a foreground start from the background (for example when it
+            // brings this service back after clearing memory) unless battery optimization is
+            // off for the app. Stop instead of crashing; opening the app starts it again.
+            Log.w(TAG, "foreground start refused; stopping", e)
+            _statusText.value = "Stopped by Android in the background. Set Battery to Unrestricted for this app."
+            stopSelf()
+            return
+        }
+        started = true
+        _statusText.value = "Watching Wi-Fi"
         register()
         // Also catches a tunnel started by hand (or by the system) while there is no Wi-Fi.
         scope.launch {
@@ -81,7 +97,7 @@ class WifiAutoService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!WifiAuto.isEnabled(this)) {
+        if (!started || !WifiAuto.isEnabled(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -92,6 +108,7 @@ class WifiAutoService : Service() {
         callback?.let { getSystemService<ConnectivityManager>()?.unregisterNetworkCallback(it) }
         callback = null
         scope.cancel()
+        if (started) _statusText.value = null
         super.onDestroy()
     }
 
@@ -203,6 +220,7 @@ class WifiAutoService : Service() {
     }
 
     private fun updateStatus(text: String) {
+        _statusText.value = text
         getSystemService<NotificationManager>()?.notify(NOTIFICATION_ID, status(text))
     }
 
@@ -225,5 +243,13 @@ class WifiAutoService : Service() {
         private const val TAG = "WifiAuto"
         private const val CHANNEL_ID = "mqvpn_wifi_auto"
         private const val NOTIFICATION_ID = 2
+
+        private val _statusText = MutableStateFlow<String?>(null)
+
+        /**
+         * What the watcher is doing right now, for the app's own screen: its notification can
+         * be hidden or not allowed. Null while the watcher is not running.
+         */
+        val statusText: StateFlow<String?> = _statusText.asStateFlow()
     }
 }

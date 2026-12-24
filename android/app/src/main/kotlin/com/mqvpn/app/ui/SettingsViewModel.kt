@@ -191,6 +191,10 @@ class SettingsViewModel @Inject constructor(
         _keyShown.value = !_keyShown.value
     }
 
+    /** The access key inside an mqvpn:// link; null when the app cannot use the link. */
+    fun linkKey(text: String): String? =
+        (linkParser.parse(text.trim()) as? LinkParse.Ok)?.link?.authKey?.takeIf { it == it.trim() }
+
     /** Deep link or pasted text. Trims surrounding whitespace; ignored while a prompt is showing. */
     fun offerLink(text: String) {
         if (_linkPrompt.value != null) return

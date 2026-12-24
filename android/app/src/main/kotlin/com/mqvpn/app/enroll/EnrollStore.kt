@@ -5,6 +5,7 @@ package com.mqvpn.app.enroll
 
 import android.content.Context
 import android.os.Build
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -37,7 +38,20 @@ class EnrollStore(context: Context) {
         get() = prefs.getString(KEY_SIGNED_IN, "") ?: ""
         set(v) = prefs.edit().putString(KEY_SIGNED_IN, v).apply()
 
+    /**
+     * SHA-256 of the access key that the sign-in gave, so the app can tell that key from one
+     * that came with another link. Empty: signed out, or signed in with a version that kept none.
+     */
+    var signedInKeyHash: String
+        get() = prefs.getString(KEY_SIGNED_IN_KEY, "") ?: ""
+        set(v) = prefs.edit().putString(KEY_SIGNED_IN_KEY, v).apply()
+
     companion object {
+        private const val KEY_SIGNED_IN_KEY = "signed_in_key_sha256"
+
+        fun keyHash(key: String): String =
+            MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_SERVER = "server"
         private const val KEY_USERNAME = "username"

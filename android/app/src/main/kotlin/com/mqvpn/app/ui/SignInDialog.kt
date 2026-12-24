@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mqvpn.app.enroll.EnrollClient
 import com.mqvpn.app.enroll.EnrollResult
 import com.mqvpn.app.enroll.EnrollStore
@@ -85,7 +86,11 @@ fun SignInDialog(settingsVm: SettingsViewModel, onClose: () -> Unit) {
                 store.server = server.trim()
                 store.username = username.trim()
                 store.deviceName = deviceName.trim()
-                store.signedInAs = r.name
+                // "Signed in as" shows once this link is accepted: SignedInRow compares the key in use.
+                settingsVm.linkKey(r.link)?.let { key ->
+                    store.signedInAs = r.name
+                    store.signedInKeyHash = EnrollStore.keyHash(key)
+                }
                 password = ""
                 onClose()
                 settingsVm.offerLink(r.link)
@@ -197,13 +202,22 @@ fun SignInDialog(settingsVm: SettingsViewModel, onClose: () -> Unit) {
 /**
  * Settings row shown after a sign-in: "Signed in as NAME" and Sign out, which forgets the
  * access key on this phone (the server keeps the connection; signing in again gets it back).
+ * Shown only while the key in use is the one the sign-in gave: not before its link is
+ * accepted, and not after another link replaced the key (Sign out must not erase that one).
  */
 @Composable
 fun SignedInRow(settingsVm: SettingsViewModel, modifier: Modifier = Modifier) {
     val c = LocalMqColors.current
     val ctx = LocalContext.current
     val store = remember(ctx) { EnrollStore(ctx) }
-    var name by remember { mutableStateOf(store.signedInAs) }
+    val draft by settingsVm.draft.collectAsStateWithLifecycle()
+    val key = draft?.authKey.orEmpty()
+    // Read again whenever the key changes: accepting a link and signing out both change it.
+    val name = remember(key) {
+        val hash = store.signedInKeyHash
+        // No hash: signed in with a version that kept none.
+        if (key.isNotEmpty() && (hash.isEmpty() || hash == EnrollStore.keyHash(key))) store.signedInAs else ""
+    }
     var note by remember { mutableStateOf<String?>(null) }
     if (name.isEmpty()) return
     Column(modifier.fillMaxWidth()) {
@@ -215,7 +229,7 @@ fun SignedInRow(settingsVm: SettingsViewModel, modifier: Modifier = Modifier) {
             TextButton({
                 if (settingsVm.update { it.copy(authKey = "") }) {
                     store.signedInAs = ""
-                    name = ""
+                    store.signedInKeyHash = ""
                     note = null
                 } else {
                     note = "Disconnect first"

@@ -64,6 +64,12 @@ class VpnTileService : TileService() {
     }
 
     override fun onClick() {
+        // On a locked phone Android asks for the unlock first (as WireGuard's tile does):
+        // nobody can turn the VPN off from the lock screen.
+        if (isLocked) unlockAndRun { toggle() } else toggle()
+    }
+
+    private fun toggle() {
         when (manager.vpnState.value) {
             is MqvpnState.Connected, is MqvpnState.Connecting, is MqvpnState.Reconnecting -> manager.disconnect()
             else -> scope.launch { connectOrOpenApp() }
