@@ -49,6 +49,9 @@
 /* With PMTUD, packets start at this size: the smallest that still gives
  * IPv6's minimum inner MTU of 1280. */
 #define MQVPN_PMTUD_BASE_PKT_OUT_SIZE (1280 + MQVPN_DGRAM_HEADROOM)
+/* Bytes xquic keeps free in every packet of a connection that encodes FEC
+ * (XQC_FEC_SPACE in its xqc_packet.h, not a public header). */
+#define MQVPN_FEC_PKT_SPACE 13
 
 /* max_pkt_out_size for a PathMTU. Assumes an IPv6 + UDP header so the
  * result fits either family; 0 keeps MQVPN_MAX_PKT_OUT_SIZE. */

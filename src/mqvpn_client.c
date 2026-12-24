@@ -1587,11 +1587,13 @@ cli_masque_start_tunnel(cli_conn_t *conn)
             LOG_W(c, "fec: the server does not accept it; sending without");
     }
     /* Advertise dedup only when this client sends redundant copies, or FEC: a
-     * packet the server rebuilt can still arrive over a slower path. Reorder
-     * drops such late duplicates itself, and its header leaves no room for
-     * both. */
-    conn->tx.dedup_all =
-        c->config.reorder.mode == MQVPN_REORDER_OFF && cli_fec_active(conn);
+     * packet the server rebuilt can still arrive over a slower path. With
+     * reorder a stamped packet carries the reorder header, whose receiver
+     * drops such late duplicates itself; every other packet (a flow no rule
+     * stamps, or all of them when the server refuses reorder, which is only
+     * known from its answer) carries the dedup header. */
+    conn->tx.fec = cli_fec_active(conn);
+    conn->tx.dedup_all = conn->tx.fec;
     conn->dedup_advertised =
         c->config.redundant_dedup &&
         (conn->tx.dedup_all || (c->config.redundant && conn->tx.redundant_tx != NULL));
@@ -4039,13 +4041,25 @@ tun_decide_lane(mqvpn_client_t *c, cli_conn_t *conn, const uint8_t *pkt, size_t 
         rv = mqvpn_rgate_decide(NULL, 0, MQVPN_REORDER_OFF, pkt, len, client_now_us(c),
                                 budget, peek, &ptb_mtu);
     } else {
-        /* with FEC every packet carries the dedup header (reorder is off) */
+        /* With FEC every packet that is not stamped carries the dedup header,
+         * which takes its bytes out of the packet budget. A stamped one
+         * carries the reorder header instead, so while reorder can stamp the
+         * gate gets the whole budget and the dedup bytes are checked after
+         * it, for a packet it left RAW. */
         uint32_t budget = (uint32_t)udp_mss;
-        if (conn->tx.dedup_all && cli_dedup_on(conn) && budget > 0)
-            budget = budget > MQVPN_DEDUP_HDR_LEN ? budget - MQVPN_DEDUP_HDR_LEN : 1;
+        const int dedup_raw = conn->tx.dedup_all && cli_dedup_on(conn) && budget > 0;
+        const uint32_t dedup_budget =
+            budget > MQVPN_DEDUP_HDR_LEN ? budget - MQVPN_DEDUP_HDR_LEN : 1;
+        const int may_stamp = conn->tx.reorder_tx && conn->tx.peer_reorder_supported &&
+                              c->config.reorder.mode != MQVPN_REORDER_OFF;
+        if (dedup_raw && !may_stamp) budget = dedup_budget;
         rv = mqvpn_rgate_decide(conn->tx.reorder_tx, conn->tx.peer_reorder_supported,
                                 c->config.reorder.mode, pkt, len, client_now_us(c),
                                 budget, peek, &ptb_mtu);
+        if (rv == MQVPN_RGATE_RAW && dedup_raw && may_stamp && len > dedup_budget) {
+            ptb_mtu = dedup_budget;
+            rv = MQVPN_RGATE_DROP_RAW_MTU;
+        }
     }
     *do_stamp = (rv == MQVPN_RGATE_STAMP);
     if (rv == MQVPN_RGATE_DROP_REORDER_MTU || rv == MQVPN_RGATE_DROP_RAW_MTU) {

@@ -3157,6 +3157,13 @@ tweak_send_fec_redundant(mqvpn_config_t *cfg)
 }
 
 static void
+tweak_send_fec_reorder(mqvpn_config_t *cfg)
+{
+    tweak_send_fec(cfg);
+    ASSERT_EQ(mqvpn_config_set_reorder_enabled(cfg, MQVPN_REORDER_ON), MQVPN_OK);
+}
+
+static void
 tweak_server_refuses_fec(mqvpn_config_t *cfg)
 {
     ASSERT_EQ(mqvpn_config_set_accept_fec(cfg, 0), MQVPN_OK);
@@ -3189,6 +3196,10 @@ TEST(upload_fec_negotiation)
     /* on: late originals of rebuilt packets need the dedup window */
     ASSERT_EQ(fec_negotiated(tweak_send_fec, NULL, &dedup), MQVPN_NEG_ON);
     ASSERT_EQ(dedup, 1);
+    /* with reorder asked for too: the server here refuses reorder, so no
+     * packet is stamped and every one needs the dedup window */
+    ASSERT_EQ(fec_negotiated(tweak_send_fec_reorder, NULL, &dedup), MQVPN_NEG_ON);
+    ASSERT_EQ(dedup, 1);
 #endif
     ASSERT_EQ(fec_negotiated(tweak_send_fec, tweak_server_refuses_fec, &dedup),
               MQVPN_NEG_REFUSED);
@@ -3196,6 +3207,42 @@ TEST(upload_fec_negotiation)
     /* redundant mode does not add FEC */
     ASSERT_EQ(fec_negotiated(tweak_send_fec_redundant, NULL, &dedup), MQVPN_NEG_OFF);
     ASSERT_EQ(dedup, 1);
+}
+
+static void
+tweak_send_fec_pmtud(mqvpn_config_t *cfg)
+{
+    tweak_send_fec(cfg);
+    ASSERT_EQ(mqvpn_config_set_pmtud(cfg, 1), MQVPN_OK);
+}
+
+static void
+tweak_pmtud(mqvpn_config_t *cfg)
+{
+    ASSERT_EQ(mqvpn_config_set_pmtud(cfg, 1), MQVPN_OK);
+}
+
+/* FEC takes bytes of every packet: at the PMTUD start size an IPv6 tunnel
+ * address must still get its 1280 (the client refused the tunnel before). */
+TEST(upload_fec_pmtud_ipv6)
+{
+#if defined(XQC_ENABLE_FEC) && defined(XQC_ENABLE_XOR)
+    loopback_t lb;
+    g_lb_server_tweak = tweak_pmtud;
+    g_lb_server_v6 = 1;
+    loopback_setup(&lb, tweak_send_fec_pmtud);
+    g_lb_server_tweak = NULL;
+    g_lb_server_v6 = 0;
+    loopback_pump_until(&lb, done_established, 10000);
+    ASSERT_EQ(g_cli_tunnel_ready_called, 1);
+    mqvpn_negotiated_t n;
+    ASSERT_EQ(mqvpn_client_get_negotiated(lb.cli, &n), 0);
+    ASSERT_EQ(n.fec, MQVPN_NEG_ON);
+    ASSERT_EQ(g_cli_tunnel_info.has_v6, 1);
+    ASSERT_EQ(g_cli_tunnel_info.mtu >= 1280, 1);
+    ASSERT_EQ(mqvpn_client_test_dedup_active(lb.cli), 1);
+    loopback_teardown(&lb);
+#endif
 }
 
 TEST(server_ctx4_too_old_counted)
@@ -4633,6 +4680,7 @@ main(void)
     run_server_ctx2_short_dropped();
     run_server_ctx4_first_passes_copy_dropped();
     run_upload_fec_negotiation();
+    run_upload_fec_pmtud_ipv6();
     run_server_ctx4_too_old_counted();
     run_server_ctx4_unregistered_dropped();
     run_server_ctx4_short_dropped();

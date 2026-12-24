@@ -175,6 +175,10 @@ mqvpn_build_conn_settings(const mqvpn_conn_settings_input_t *in, xqc_conn_settin
             in->path_mtu > 0 ? out->max_pkt_out_size : MQVPN_XQC_MAX_PKT_OUT_SIZE;
         size_t base = MQVPN_PMTUD_BASE_PKT_OUT_SIZE +
                       mqvpn_dgram_ext_overhead(in->reorder, in->dedup);
+        /* A client that encodes FEC gives xquic MQVPN_FEC_PKT_SPACE bytes of
+         * every packet; without them here an IPv6 tunnel address could not
+         * be used at the start size. */
+        if (in->fec && !in->is_server) base += MQVPN_FEC_PKT_SPACE;
 
         out->enable_pmtud = 0x3;
         out->probing_pkt_out_size = cap;

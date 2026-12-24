@@ -358,6 +358,32 @@ test_pmtud_sizes(void)
     }
     in.dedup = false;
 
+    /* a client that encodes FEC loses MQVPN_FEC_PKT_SPACE bytes of every
+     * packet to xquic: the start size adds them, on top of the dedup header
+     * its packets carry, so an IPv6 tunnel address still gets 1280. The
+     * server only decodes and keeps its size; PathMTU still caps it. */
+    in.fec = true;
+    in.dedup = true;
+    in.is_server = false;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.max_pkt_out_size, (size_t)MQVPN_PMTUD_BASE_PKT_OUT_SIZE +
+                                       MQVPN_DEDUP_HDR_LEN + MQVPN_FEC_PKT_SPACE);
+    in.reorder = true;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.max_pkt_out_size, (size_t)MQVPN_PMTUD_BASE_PKT_OUT_SIZE +
+                                       MQVPN_REORDER_HDR_LEN + MQVPN_FEC_PKT_SPACE);
+    in.reorder = false;
+    in.path_mtu = 1280;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.max_pkt_out_size, 1200);
+    in.path_mtu = 0;
+    in.is_server = true;
+    mqvpn_build_conn_settings(&in, &cs);
+    ASSERT_EQ(cs.max_pkt_out_size,
+              (size_t)MQVPN_PMTUD_BASE_PKT_OUT_SIZE + MQVPN_DEDUP_HDR_LEN);
+    in.fec = false;
+    in.dedup = false;
+
     in.pmtud = false;
     in.is_server = false;
     in.path_mtu = 1500;
