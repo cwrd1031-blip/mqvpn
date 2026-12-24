@@ -1,0 +1,110 @@
+name: mqvpn server debs
+
+# Builds the mqvpn and mqvpn-server debs of this branch (upstream's version
+# plus this fork's changes, see WIFI-ONLY.md) and publishes them as
+# server-v<version>-<admin/server-deb/REVISION>. An existing release is left
+# alone: bump REVISION for a new one. The build steps follow release.yml.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wifi-only]
+    paths:
+      - 'admin/server-deb/**'
+      - '.github/workflows/server-release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # As release.yml: 22.04 for amd64, so the deb installs on 22.04 and later.
+          - { arch: amd64, runner: ubuntu-24.04, container: "ubuntu:22.04" }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash -e {0}
+    timeout-minutes: 60
+    steps:
+      - name: Prepare the container
+        if: matrix.container
+        run: |
+          apt-get update
+          apt-get -y install --no-install-recommends ca-certificates git sudo
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y satisfy "$(sed -n 's/^Build-Depends: *//p' packaging/build-deps.control)" iptables python3
+
+      - name: Build BoringSSL and xquic
+        run: |
+          cmake -S third_party/xquic/third_party/boringssl -B third_party/xquic/third_party/boringssl/build \
+                -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC"
+          make -C third_party/xquic/third_party/boringssl/build -j$(nproc) ssl crypto
+          bash scripts/ci_check_bssl_optimized.sh third_party/xquic/third_party/boringssl/build
+          mkdir -p third_party/xquic/build && cd third_party/xquic/build
+          cmake -DCMAKE_BUILD_TYPE=Release $(cat "$GITHUB_WORKSPACE/scripts/xquic-cmake-flags") ..
+          make -j$(nproc)
+
+      - name: Build mqvpn
+        run: |
+          mkdir -p build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+                -DMQVPN_ENABLE_HYBRID_TCP_LANE=ON -DXQUIC_BUILD_DIR=../third_party/xquic/build ..
+          make -j$(nproc)
+
+      - name: Unit tests
+        run: cd build && ctest --output-on-failure
+
+      - name: Build debs
+        run: bash admin/server-deb/build-debs.sh build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debs-${{ matrix.arch }}
+          path: build/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE=$(sed -n 's/^project(mqvpn VERSION \([0-9.][0-9.]*\).*/\1/p' CMakeLists.txt)
+          REV=$(tr -d '[:space:]' < admin/server-deb/REVISION)
+          TAG="server-v$BASE-$REV"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::$TAG already exists; bump admin/server-deb/REVISION to publish a new one."
+            exit 0
+          fi
+          cd dist
+          [ "$(ls ./*.deb | wc -l)" = 4 ]
+          sha256sum *.deb > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" --target "${{ github.sha }}" --latest=false \
+            --title "mqvpn server $BASE+$REV" \
+            --notes "mqvpn $BASE with this fork's changes: the server accepts error correction (FEC) on what clients send (\`AcceptFec\`, on by default). Downloads are unchanged. Install both debs of your architecture over mqvpn $BASE: \`sudo apt install ./mqvpn_*.deb ./mqvpn-server_*.deb\`. The configuration is kept; the VPN restarts." \
+            ./*.deb SHA256SUMS

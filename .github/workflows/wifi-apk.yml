@@ -12,6 +12,8 @@ on:
     paths-ignore:
       - 'admin/**'
       - '.github/workflows/admin-release.yml'
+      - '.github/workflows/server-release.yml'
+      - '.github/workflows/wifi-apk.yml' # run it by hand after a change
       - '**.md'
 
 permissions:
