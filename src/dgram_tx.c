@@ -257,18 +257,79 @@ tx_steer_resend(mqvpn_dgram_tx_t *tx, const int *usable, int nu, const uint64_t 
     }
 }
 
+/* A path that carried nothing for a while gets a copy of the packet, so its
+ * delay and whether it still answers are known before it is needed. Only
+ * with the dedup header: the receiver drops the second one. */
+static void
+tx_steer_probe(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int picked,
+               uint64_t orig, const int *usable, int nu, const uint64_t *path_id,
+               uint64_t now)
+{
+    int pp = mqvpn_steer_tx_probe_due(tx->steer_tx, usable, nu, picked, now);
+    uint64_t pid = 0;
+    if (pp >= 0 && tx_xqc_send(tx, frame, n, &pid, 0, path_id[pp]) >= 0)
+        mqvpn_steer_tx_sent_copy(tx->steer_tx, pid, pp, n, orig, now);
+}
+
+/* One steered send. 1: accepted (counted). 0: no path can deliver it soon,
+ * or xquic cannot take it now: it should wait. -1: not steered (one usable
+ * path, or the send failed): the ordinary send takes it. */
+static int
+tx_steer_one(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int dedup,
+             const int *usable, int nu, const uint64_t *path_id, uint64_t now)
+{
+    int p = mqvpn_steer_tx_pick(tx->steer_tx, usable, nu, n, now);
+    if (p < 0) return -1;
+    if (mqvpn_steer_tx_should_wait(tx->steer_tx, p, n, now)) return 0;
+    uint64_t id = 0;
+    xqc_int_t xret = tx_xqc_send(tx, frame, n, &id, 0, path_id[p]);
+    if (xret == -XQC_EAGAIN) return 0;
+    if (xret < 0) return -1;
+    mqvpn_steer_tx_sent(tx->steer_tx, id, p, frame, n, dedup, now);
+    (*tx->sent_total)++;
+    if (dedup) tx_steer_probe(tx, frame, n, p, id, usable, nu, path_id, now);
+    return 1;
+}
+
+/* Send the packets that waited for a path, oldest first, while one takes
+ * them. */
+static void
+tx_steer_unpark(mqvpn_dgram_tx_t *tx, const int *usable, int nu, const uint64_t *path_id,
+                uint64_t now)
+{
+    const uint8_t *frame;
+    size_t n;
+    int dedup;
+    for (int i = 0; i < 128; i++) {
+        if (!mqvpn_steer_tx_park_peek(tx->steer_tx, now, &frame, &n, &dedup)) return;
+        int r = tx_steer_one(tx, frame, n, dedup, usable, nu, path_id, now);
+        if (r == 0) return;
+        if (r < 0) {
+            /* one usable path left: the ordinary send, in order */
+            uint64_t id = 0;
+            xqc_int_t xret = tx_xqc_send(tx, frame, n, &id, 0, UINT64_MAX);
+            if (xret == -XQC_EAGAIN) return;
+            if (xret >= 0) (*tx->sent_total)++;
+        }
+        mqvpn_steer_tx_park_pop(tx->steer_tx);
+    }
+}
+
 static void
 tx_steer_flush(mqvpn_dgram_tx_t *tx, uint64_t now)
 {
     int usable[MQVPN_MAX_PATHS];
     uint64_t path_id[MQVPN_MAX_PATHS];
     int nu = tx_usable_paths(tx, usable, path_id, now);
-    if (nu) tx_steer_resend(tx, usable, nu, path_id, now);
+    if (!nu) return;
+    tx_steer_resend(tx, usable, nu, path_id, now);
+    tx_steer_unpark(tx, usable, nu, path_id, now);
 }
 
-/* Send one framed packet on the path expected to deliver it first. Returns 1
- * when it was accepted (counted), 0 to fall back to the ordinary send (one
- * usable path, or xquic cannot take it now: the ordinary send queues it). */
+/* Send one framed packet on the path expected to deliver it first, or keep
+ * it until a path can. Returns 1 when it was accepted or kept (counted when
+ * sent), 0 to fall back to the ordinary send (one usable path, or it cannot
+ * be kept: the ordinary send queues it). */
 static int
 tx_send_steer(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int dedup,
               uint64_t now)
@@ -278,21 +339,17 @@ tx_send_steer(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int dedup,
     int nu = tx_usable_paths(tx, usable, path_id, now);
     if (nu == 0) return 0;
     tx_steer_resend(tx, usable, nu, path_id, now);
-    int p = mqvpn_steer_tx_pick(tx->steer_tx, usable, nu, n, now);
-    if (p < 0) return 0;
-    uint64_t id = 0;
-    if (tx_xqc_send(tx, frame, n, &id, 0, path_id[p]) < 0) return 0;
-    mqvpn_steer_tx_sent(tx->steer_tx, id, p, frame, n, dedup, now);
-    (*tx->sent_total)++;
-    /* A path that carried nothing for a while gets a copy, so its delay and
-     * whether it still answers are known before it is needed. Only with the
-     * dedup header: the receiver drops the second one. */
-    if (dedup) {
-        int pp = mqvpn_steer_tx_probe_due(tx->steer_tx, usable, nu, p, now);
-        uint64_t pid = 0;
-        if (pp >= 0 && tx_xqc_send(tx, frame, n, &pid, 0, path_id[pp]) >= 0)
-            mqvpn_steer_tx_sent_copy(tx->steer_tx, pid, pp, n, id, now);
+    tx_steer_unpark(tx, usable, nu, path_id, now);
+    int r = 0;
+    /* behind the ones still waiting, or it would overtake them */
+    if (!mqvpn_steer_tx_parked(tx->steer_tx)) {
+        r = tx_steer_one(tx, frame, n, dedup, usable, nu, path_id, now);
+        if (r != 0) return r > 0;
     }
+    if (!mqvpn_steer_tx_park(tx->steer_tx, frame, n, dedup, now)) return 0;
+    /* a path that stopped answering is asked again with a copy of this one:
+     * the line leaves as soon as it answers */
+    if (dedup) tx_steer_probe(tx, frame, n, -1, UINT64_MAX, usable, nu, path_id, now);
     return 1;
 }
 
@@ -467,13 +524,30 @@ mqvpn_dgram_tx_refresh(mqvpn_dgram_tx_t *tx, xqc_engine_t *engine, const xqc_cid
                 o += snprintf(share + o, sizeof(share) - (size_t)o, " path%d=%" PRIu64, i,
                               d);
             }
+            char stall[MQVPN_MAX_PATHS * 28] = "";
+            o = 0;
+            for (int i = 0; i < MQVPN_MAX_PATHS; i++) {
+                uint64_t d = ss.stall_seen[i] - tx->steer_logged.stall_seen[i];
+                if (!d || o >= (int)sizeof(stall) - 28) continue;
+                o += snprintf(stall + o, sizeof(stall) - (size_t)o, " stall%d=%" PRIu64,
+                              i, d);
+            }
             if (total != tx->steer_logged_total)
                 tx_log(tx, MQVPN_LOG_INFO,
-                       "steer: packets%s resent=%" PRIu64 " probes=%" PRIu64
-                       " not_resent=%" PRIu64,
+                       "steer: packets%s resent=%" PRIu64 " (held=%" PRIu64
+                       ") probes=%" PRIu64 " not_resent=%" PRIu64 " (late=%" PRIu64
+                       " slow=%" PRIu64 " stalled=%" PRIu64 " other=%" PRIu64
+                       ") waited=%" PRIu64 " (dropped=%" PRIu64 ")%s",
                        share, ss.resent - tx->steer_logged.resent,
+                       ss.resent_held - tx->steer_logged.resent_held,
                        ss.probes - tx->steer_logged.probes,
-                       ss.expired - tx->steer_logged.expired);
+                       ss.expired - tx->steer_logged.expired,
+                       ss.nr_late - tx->steer_logged.nr_late,
+                       ss.nr_slow - tx->steer_logged.nr_slow,
+                       ss.nr_stalled - tx->steer_logged.nr_stalled,
+                       ss.nr_other - tx->steer_logged.nr_other,
+                       ss.parked - tx->steer_logged.parked,
+                       ss.park_dropped - tx->steer_logged.park_dropped, stall);
             tx->steer_logged = ss;
             tx->steer_logged_total = total;
             tx->steer_log_us = now;

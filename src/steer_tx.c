@@ -35,11 +35,19 @@
 #define ST_HELD_MIN  80000u  /* a packet is "held" after 2 x base + 50 ms, */
 #define ST_HELD_MAX  300000u /* within these bounds */
 #define ST_PROBE_GAP 200000u /* an idle path gets a copy this often */
+/* A path that just stalled gets one this often for a while: it is used again
+ * within a round trip of answering, not up to 200 ms later. */
+#define ST_PROBE_GAP_STALLED 25000u
+#define ST_PROBE_FAST_FOR    2000000u
 /* Resends may add a quarter to what is sent, with this much saved up. */
 #define ST_BUDGET_DIV   4u
 #define ST_BUDGET_CAP   (512u * 1024u)
 #define ST_BUDGET_START (64u * 1024u)
 #define ST_SCAN_MAX     512 /* ids one held-packet scan may step over */
+/* No path expected to deliver within this long: the packet waits. */
+#define ST_PARK_ETA     250000u
+#define ST_PARK_MAX_AGE 400000u /* a packet that waited this long is dropped */
+#define ST_PARK         1024u   /* packets that may wait; a power of two */
 
 enum { ST_FREE = 0, ST_UNRES, ST_ACKED, ST_LOST };
 enum {
@@ -79,6 +87,7 @@ typedef struct {
     uint64_t rate_bkt, rate_cur, rate_prev; /* highest sample per bucket */
     uint64_t loss_bkt;
     uint32_t ack_cur, lost_cur, ack_prev, lost_prev;
+    uint64_t loss_from_us; /* losses of packets sent before this do not count */
 } st_path_t;
 
 struct mqvpn_steer_tx_s {
@@ -92,6 +101,14 @@ struct mqvpn_steer_tx_s {
     uint32_t lostq_head, lostq_n;
     uint64_t tokens;
     int last_pick;
+    /* packets waiting for a path: a ring, allocated when first needed */
+    uint8_t *park_frames; /* ST_PARK x ST_FRAME */
+    struct st_park_s {
+        uint64_t t_us;
+        uint16_t len;
+        uint8_t dedup;
+    } *park;
+    uint32_t park_head, park_n;
     mqvpn_steer_tx_stats_t stats;
 };
 
@@ -119,6 +136,8 @@ mqvpn_steer_tx_free(mqvpn_steer_tx_t *t)
     free(t->ent);
     free(t->frames);
     free(t->store_owner);
+    free(t->park_frames);
+    free(t->park);
     free(t);
 }
 
@@ -213,6 +232,16 @@ st_loss_cost(st_path_t *p, uint64_t now)
     return lost * ST_LOSS_COST / n;
 }
 
+/* Packets are overdue and the path has reported nothing for a while: an
+ * outage, not a queue. */
+static int
+st_stalled(const st_path_t *p, uint64_t base, uint64_t oldest_age, uint64_t now)
+{
+    uint64_t slack = base / 2 > ST_STALL_SLACK ? base / 2 : ST_STALL_SLACK;
+    return oldest_age > base + slack && now > p->last_report_us &&
+           now - p->last_report_us > slack;
+}
+
 /*
  * When a len-byte packet handed to the path now is expected to be reported
  * delivered. The larger of two views:
@@ -239,9 +268,7 @@ st_eta(mqvpn_steer_tx_t *t, int pi, size_t len, uint64_t now, int *stalled)
     if (rate < ST_RATE_FLOOR) rate = ST_RATE_FLOOR;
     uint64_t pred = (p->inflight + len) * 1000000u / rate;
     uint64_t eta = base + q > pred ? base + q : pred;
-    uint64_t slack = base / 2 > ST_STALL_SLACK ? base / 2 : ST_STALL_SLACK;
-    int st =
-        age > base + slack && now > p->last_report_us && now - p->last_report_us > slack;
+    int st = st_stalled(p, base, age, now);
     if (st) eta += ST_STALL_COST;
     if (stalled) *stalled = st;
     return eta + st_loss_cost(p, now);
@@ -282,12 +309,27 @@ mqvpn_steer_tx_bind_path(mqvpn_steer_tx_t *t, int path, uint64_t xqc_path_id)
 }
 
 static void
+st_not_resent(mqvpn_steer_tx_t *t, int why)
+{
+    t->stats.expired++;
+    if (why == 1)
+        t->stats.nr_late++;
+    else if (why == 2)
+        t->stats.nr_slow++;
+    else if (why == 3)
+        t->stats.nr_stalled++;
+    else
+        t->stats.nr_other++;
+}
+
+static void
 st_lostq_push(mqvpn_steer_tx_t *t, uint64_t id)
 {
     if (t->lostq_n == ST_LOSTQ) { /* full: the oldest waits no longer */
         t->lostq_head = (t->lostq_head + 1) & (ST_LOSTQ - 1);
         t->lostq_n--;
         t->stats.expired++;
+        t->stats.nr_other++;
     }
     t->lostq[(t->lostq_head + t->lostq_n) & (ST_LOSTQ - 1)] = id;
     t->lostq_n++;
@@ -342,7 +384,9 @@ mqvpn_steer_tx_pick(mqvpn_steer_tx_t *t, const int *usable, int n_usable, size_t
     for (int i = 0; i < n_usable; i++) {
         int pi = usable[i];
         if (!st_path_ok(pi) || !t->path[pi].bound) continue;
-        uint64_t eta = st_eta(t, pi, len, now_us, NULL);
+        int stalled = 0;
+        uint64_t eta = st_eta(t, pi, len, now_us, &stalled);
+        if (stalled) t->stats.stall_seen[pi]++;
         if (best < 0 || eta < best_eta) {
             best = pi;
             best_eta = eta;
@@ -366,9 +410,18 @@ mqvpn_steer_tx_pick(mqvpn_steer_tx_t *t, const int *usable, int n_usable, size_t
 static void
 st_resolve(mqvpn_steer_tx_t *t, st_ent_t *e, int acked, uint64_t now)
 {
-    e->state = acked ? ST_ACKED : ST_LOST;
     st_path_t *p = &t->path[e->path];
-    if (!p->bound || p->gen != e->gen) return;
+    int counts = p->bound && p->gen == e->gen;
+    /* The first report after an outage: what the outage swallowed is
+     * reported lost next, all at once, and says nothing about the path as
+     * it is now. Left in the loss share it would keep the path out of use
+     * for another second, with everything queued on the slower one. */
+    if (counts && st_stalled(p, st_base(p, now), st_oldest_age(t, e->path, now), now)) {
+        p->loss_from_us = now;
+        p->ack_cur = p->lost_cur = p->ack_prev = p->lost_prev = 0;
+    }
+    e->state = acked ? ST_ACKED : ST_LOST;
+    if (!counts) return;
     p->inflight = p->inflight > e->len ? p->inflight - e->len : 0;
     if (p->n_unres) p->n_unres--;
     p->last_report_us = now;
@@ -377,7 +430,9 @@ st_resolve(mqvpn_steer_tx_t *t, st_ent_t *e, int acked, uint64_t now)
      * about the path as it is then. */
     st_rotate_loss(p, now);
     uint64_t sb = e->sent_us / ST_LOSS_BKT;
-    if (sb == p->loss_bkt) {
+    if (!acked && e->sent_us < p->loss_from_us) {
+        /* swallowed by the outage */
+    } else if (sb == p->loss_bkt) {
         if (acked)
             p->ack_cur++;
         else
@@ -524,32 +579,58 @@ mqvpn_steer_tx_on_lost(mqvpn_steer_tx_t *t, uint64_t dgram_id, uint64_t now_us)
         st_lostq_push(t, dgram_id);
         return 0; /* the resend decides */
     }
+    if (!(e->flags & ST_F_RESENT)) {
+        t->stats.expired++;
+        if (now_us - e->sent_us > ST_DEADLINE)
+            t->stats.nr_late++;
+        else
+            t->stats.nr_other++;
+    }
     e->flags |= ST_F_COUNTED;
     return 1;
 }
 
 /* The path to send e again on: the earliest other usable path, if the copy
  * is still expected within the deadline; -1 otherwise. */
+enum { ST_NO_LATE = 1, ST_NO_SLOW, ST_NO_STALLED, ST_NO_OTHER };
+
 static int
 st_resend_target(mqvpn_steer_tx_t *t, const st_ent_t *e, const int *usable, int n_usable,
-                 uint64_t now)
+                 uint64_t now, int same_ok, int *why)
 {
     uint64_t age = now > e->sent_us ? now - e->sent_us : 0;
-    if (age > ST_DEADLINE || t->tokens < e->len) return -1;
-    int best = -1;
+    *why = ST_NO_OTHER;
+    if (age > ST_DEADLINE) {
+        *why = ST_NO_LATE;
+        return -1;
+    }
+    if (t->tokens < e->len) return -1;
+    int best = -1, best_stalled = 0;
     uint64_t best_eta = 0;
     for (int i = 0; i < n_usable; i++) {
         int pi = usable[i];
         if (!st_path_ok(pi) || !t->path[pi].bound) continue;
         if (pi == e->path && t->path[pi].gen == e->gen) continue;
-        uint64_t eta = st_eta(t, pi, e->len, now, NULL);
+        int stalled = 0;
+        uint64_t eta = st_eta(t, pi, e->len, now, &stalled);
         if (best < 0 || eta < best_eta) {
             best = pi;
             best_eta = eta;
+            best_stalled = stalled;
         }
     }
-    if (best < 0 || age + best_eta > ST_DEADLINE) return -1;
-    return best;
+    if (best >= 0 && age + best_eta <= ST_DEADLINE) return best;
+    if (best >= 0) *why = best_stalled ? ST_NO_STALLED : ST_NO_SLOW;
+    /* Its own path, once that reported it lost: after an outage the path
+     * answers again and is the only one that can still be in time. */
+    if (same_ok && t->path[e->path].bound && t->path[e->path].gen == e->gen) {
+        int ok = 0;
+        for (int i = 0; i < n_usable; i++)
+            if (usable[i] == e->path) ok = 1;
+        if (ok && age + st_eta(t, e->path, e->len, now, NULL) <= ST_DEADLINE)
+            return e->path;
+    }
+    return -1;
 }
 
 static int
@@ -580,12 +661,14 @@ mqvpn_steer_tx_next_resend(mqvpn_steer_tx_t *t, const int *usable, int n_usable,
         st_ent_t *e = st_find(t, id);
         if (!e || (e->flags & (ST_F_COPY | ST_F_COUNTED)) || e->state == ST_ACKED ||
             !st_frame_kept(t, e)) {
-            if (e && e->state == ST_LOST) t->stats.expired++;
+            if (e && e->state == ST_LOST) st_not_resent(t, 4);
             continue;
         }
-        int target = st_resend_target(t, e, usable, n_usable, now_us);
+        int why = 0;
+        int target =
+            st_resend_target(t, e, usable, n_usable, now_us, e->state == ST_LOST, &why);
         if (target < 0) {
-            t->stats.expired++;
+            st_not_resent(t, why);
             continue;
         }
         return st_resend_out(t, e, target, frame, len, path, orig_id);
@@ -618,10 +701,83 @@ mqvpn_steer_tx_next_resend(mqvpn_steer_tx_t *t, const int *usable, int n_usable,
             if ((e->flags & (ST_F_COPY | ST_F_RESENT)) || !(e->flags & ST_F_DEDUP) ||
                 !st_frame_kept(t, e))
                 continue;
-            int target = st_resend_target(t, e, usable, n_usable, now_us);
-            if (target < 0) continue;
+            int why = 0;
+            int target = st_resend_target(t, e, usable, n_usable, now_us, 0, &why);
+            if (target < 0) continue; /* counted if the path reports it lost */
+            t->stats.resent_held++;
             return st_resend_out(t, e, target, frame, len, path, orig_id);
         }
+    }
+    return 0;
+}
+
+int
+mqvpn_steer_tx_should_wait(mqvpn_steer_tx_t *t, int path, size_t len, uint64_t now_us)
+{
+    if (!t || !st_path_ok(path) || !t->path[path].bound) return 0;
+    return st_eta(t, path, len, now_us, NULL) > ST_PARK_ETA;
+}
+
+int
+mqvpn_steer_tx_parked(const mqvpn_steer_tx_t *t)
+{
+    return t ? (int)t->park_n : 0;
+}
+
+void
+mqvpn_steer_tx_park_pop(mqvpn_steer_tx_t *t)
+{
+    if (!t || !t->park_n) return;
+    t->park_head = (t->park_head + 1) & (ST_PARK - 1);
+    t->park_n--;
+}
+
+int
+mqvpn_steer_tx_park(mqvpn_steer_tx_t *t, const uint8_t *frame, size_t len, int dedup,
+                    uint64_t now_us)
+{
+    if (!t || !frame || len == 0 || len > ST_FRAME) return 0;
+    if (!t->park) {
+        t->park = calloc(ST_PARK, sizeof(*t->park));
+        t->park_frames = malloc((size_t)ST_PARK * ST_FRAME);
+        if (!t->park || !t->park_frames) {
+            free(t->park);
+            free(t->park_frames);
+            t->park = NULL;
+            t->park_frames = NULL;
+            return 0;
+        }
+    }
+    if (t->park_n == ST_PARK) { /* full: the oldest waits no longer */
+        mqvpn_steer_tx_park_pop(t);
+        t->stats.park_dropped++;
+    }
+    uint32_t s = (t->park_head + t->park_n) & (ST_PARK - 1);
+    memcpy(t->park_frames + (size_t)s * ST_FRAME, frame, len);
+    t->park[s].t_us = now_us;
+    t->park[s].len = (uint16_t)len;
+    t->park[s].dedup = dedup ? 1 : 0;
+    t->park_n++;
+    t->stats.parked++;
+    return 1;
+}
+
+int
+mqvpn_steer_tx_park_peek(mqvpn_steer_tx_t *t, uint64_t now_us, const uint8_t **frame,
+                         size_t *len, int *dedup)
+{
+    if (!t) return 0;
+    while (t->park_n) {
+        const struct st_park_s *k = &t->park[t->park_head];
+        if (now_us > k->t_us && now_us - k->t_us > ST_PARK_MAX_AGE) {
+            mqvpn_steer_tx_park_pop(t);
+            t->stats.park_dropped++;
+            continue;
+        }
+        *frame = t->park_frames + (size_t)t->park_head * ST_FRAME;
+        *len = k->len;
+        *dedup = k->dedup;
+        return 1;
     }
     return 0;
 }
@@ -637,7 +793,11 @@ mqvpn_steer_tx_probe_due(mqvpn_steer_tx_t *t, const int *usable, int n_usable, i
         st_path_t *p = &t->path[pi];
         uint64_t last =
             p->last_send_us > p->last_probe_us ? p->last_send_us : p->last_probe_us;
-        if (last && now_us - last < ST_PROBE_GAP) continue;
+        uint64_t gap = ST_PROBE_GAP;
+        uint64_t age = st_oldest_age(t, pi, now_us);
+        if (age < ST_PROBE_FAST_FOR && st_stalled(p, st_base(p, now_us), age, now_us))
+            gap = ST_PROBE_GAP_STALLED;
+        if (last && now_us - last < gap) continue;
         p->last_probe_us = now_us ? now_us : 1;
         t->stats.probes++;
         return pi;

@@ -231,7 +231,7 @@ test_stale_loss_is_not_resent(void)
                                       &orig) == 0);
     mqvpn_steer_tx_stats_t st;
     mqvpn_steer_tx_get_stats(t, &st);
-    assert(st.resent == 0 && st.expired == 1);
+    assert(st.resent == 0 && st.expired == 2 && st.nr_late == 2);
     mqvpn_steer_tx_free(t);
 }
 
@@ -319,11 +319,118 @@ test_idle_path_gets_a_probe(void)
     /* a probe the transport refused is not tried again at once */
     assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 0, now + 202 * MS) == -1);
     /* a path that carries packets needs none */
+    mqvpn_steer_tx_on_acked(t, 2, now + 80 * MS);
     send_on(t, 5, 1, 1, now + 400 * MS);
     assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 0, now + 500 * MS) == -1);
     mqvpn_steer_tx_stats_t st;
     mqvpn_steer_tx_get_stats(t, &st);
     assert(st.probes == 2);
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_stalled_path_is_asked_again_often(void)
+{
+    mqvpn_steer_tx_t *t = mk();
+    uint64_t now = 1000 * MS;
+    for (int i = 0; i < 20; i++)
+        send_on(t, (uint64_t)i + 1, 0, 1, now + (uint64_t)i * MS);
+    now += 170 * MS; /* path 0 stopped answering */
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now) == 0);
+    mqvpn_steer_tx_sent_copy(t, 50, 0, LEN, 40, now);
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now + 10 * MS) == -1);
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now + 26 * MS) == 0);
+    mqvpn_steer_tx_sent_copy(t, 51, 0, LEN, 41, now + 26 * MS);
+    /* not forever: after two seconds it is asked five times a second */
+    now += 2100 * MS;
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now) == 0);
+    mqvpn_steer_tx_sent_copy(t, 52, 0, LEN, 42, now);
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now + 100 * MS) == -1);
+    assert(mqvpn_steer_tx_probe_due(t, BOTH, 2, 1, now + 201 * MS) == 0);
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_lost_packet_returns_to_its_path_when_the_other_is_full(void)
+{
+    mqvpn_steer_tx_t *t = mk();
+    uint64_t now = 1000 * MS;
+    const uint8_t *frame;
+    size_t len;
+    int path;
+    uint64_t orig;
+    send_on(t, 1, 0, 1, now);
+    /* the slow path holds far more than it delivers within the deadline */
+    for (uint64_t id = 100; id < 600; id++)
+        send_on(t, id, 1, 1, now + 1 * MS);
+    assert(mqvpn_steer_tx_eta(t, 1, LEN, now + 40 * MS) > 500 * MS);
+    assert(mqvpn_steer_tx_on_lost(t, 1, now + 40 * MS) == 0);
+    assert(mqvpn_steer_tx_next_resend(t, BOTH, 2, now + 40 * MS, &frame, &len, &path,
+                                      &orig) == 1);
+    assert(path == 0 && orig == 1 && len == LEN);
+    mqvpn_steer_tx_sent_copy(t, 700, 0, LEN, 1, now + 40 * MS);
+    assert(mqvpn_steer_tx_on_acked(t, 700, now + 70 * MS) == 1);
+    /* a packet only held, not reported lost, does not go on its own path */
+    send_on(t, 2, 0, 1, now + 100 * MS);
+    assert(mqvpn_steer_tx_next_resend(t, BOTH, 2, now + 400 * MS, &frame, &len, &path,
+                                      &orig) == 0);
+    mqvpn_steer_tx_stats_t st;
+    mqvpn_steer_tx_get_stats(t, &st);
+    assert(st.resent == 1 && st.expired == 0);
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_packets_wait_while_no_path_delivers_soon(void)
+{
+    mqvpn_steer_tx_t *t = mk();
+    uint64_t now = 1000 * MS;
+    const uint8_t *frame;
+    size_t len;
+    int dedup;
+    assert(!mqvpn_steer_tx_should_wait(t, 0, LEN, now));
+    assert(mqvpn_steer_tx_parked(t) == 0);
+    assert(mqvpn_steer_tx_park_peek(t, now, &frame, &len, &dedup) == 0);
+    /* path 0 stops answering, path 1 is full */
+    for (int i = 0; i < 20; i++)
+        send_on(t, (uint64_t)i + 1, 0, 1, now + (uint64_t)i * MS);
+    for (uint64_t id = 100; id < 400; id++)
+        send_on(t, id, 1, 1, now + 100 * MS);
+    now += 170 * MS;
+    int p = mqvpn_steer_tx_pick(t, BOTH, 2, LEN, now);
+    assert(p == 1 && mqvpn_steer_tx_should_wait(t, p, LEN, now));
+    /* they wait in order */
+    fill(1000);
+    assert(mqvpn_steer_tx_park(t, g_frame, LEN, 1, now) == 1);
+    fill(1001);
+    assert(mqvpn_steer_tx_park(t, g_frame, LEN - 7, 0, now + 300 * MS) == 1);
+    assert(mqvpn_steer_tx_parked(t) == 2);
+    assert(mqvpn_steer_tx_park_peek(t, now + 300 * MS, &frame, &len, &dedup) == 1);
+    assert(len == LEN && dedup == 1 && frame[0] == (uint8_t)(1000 >> 8) &&
+           frame[1] == (uint8_t)(1000 & 0xff));
+    /* the path answers a copy and reports the rest lost: nothing waits for
+     * it any longer */
+    mqvpn_steer_tx_sent_copy(t, 900, 0, LEN, UINT64_MAX, now + 280 * MS);
+    assert(mqvpn_steer_tx_on_acked(t, 900, now + 300 * MS) == 0);
+    for (uint64_t id = 1; id <= 20; id++)
+        mqvpn_steer_tx_on_lost(t, id, now + 300 * MS);
+    assert(!mqvpn_steer_tx_should_wait(t, 0, LEN, now + 301 * MS));
+    /* one that waited 400 ms is dropped, the next is still good */
+    assert(mqvpn_steer_tx_park_peek(t, now + 401 * MS, &frame, &len, &dedup) == 1);
+    assert(len == LEN - 7 && dedup == 0 && frame[1] == (uint8_t)(1001 & 0xff));
+    mqvpn_steer_tx_park_pop(t);
+    assert(mqvpn_steer_tx_parked(t) == 0);
+    mqvpn_steer_tx_stats_t st;
+    mqvpn_steer_tx_get_stats(t, &st);
+    assert(st.parked == 2 && st.park_dropped == 1);
+    /* too large to keep; a full line drops its oldest */
+    static uint8_t big[2000];
+    assert(mqvpn_steer_tx_park(t, big, sizeof(big), 1, now) == 0);
+    for (int i = 0; i < 1024 + 5; i++)
+        assert(mqvpn_steer_tx_park(t, g_frame, LEN, 1, now + 500 * MS) == 1);
+    assert(mqvpn_steer_tx_parked(t) == 1024);
+    mqvpn_steer_tx_get_stats(t, &st);
+    assert(st.park_dropped == 1 + 5);
     mqvpn_steer_tx_free(t);
 }
 
@@ -466,6 +573,9 @@ main(void)
     RUN(test_held_packet_is_sent_again_only_with_dedup);
     RUN(test_resends_stay_within_budget);
     RUN(test_idle_path_gets_a_probe);
+    RUN(test_stalled_path_is_asked_again_often);
+    RUN(test_lost_packet_returns_to_its_path_when_the_other_is_full);
+    RUN(test_packets_wait_while_no_path_delivers_soon);
     RUN(test_probe_copy_stands_in_for_a_lost_original);
     RUN(test_detached_path_hands_its_packets_over);
     RUN(test_lossy_path_loses_to_a_clean_one_about_as_fast);

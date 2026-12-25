@@ -30,13 +30,21 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
   first, instead of being split by capacity with a minimum share on every connection. A strong Wi-Fi carries the whole
   stream and 4G only gets a probe packet every 0.2 s; when Wi-Fi slows down or stops, 4G takes what Wi-Fi cannot carry
   within about 0.1 s. A packet a connection lost is sent again on the other one while it is still fresh (0.5 s).
+  Since wifi19: when Wi-Fi stops answering and 4G is too slow for the whole stream, packets wait (up to 0.4 s)
+  instead of piling up on 4G, and leave as soon as a connection can take them; a connection that stopped answering
+  is asked again every 25 ms, and a lost packet may go out again on the connection that lost it. The log line
+  `steer: packets …` (every 10 s) also says why lost packets were not sent again and how many packets waited.
   Upload only: what the server sends is split as before, so a ping through the tunnel still shows the old jitter on
   its way back. TCP is not affected. Not used together with "Error correction (FEC) on uploads", and flows that
   "Smooth out packet order" handles are split the old way. No server change (`Steer` in `[Multipath]`, see
   `website/guide/configuration.md`). Switch it off to get the previous Throughput.
   Simulated (17 Mbps upload, Wi-Fi 80 Mbps/30 ms, 4G 15 Mbps/76 ms), lost packets old Throughput → new: both good
   0.07% → 0% (packets out of order 17% → 0.1%), Wi-Fi with 2.7% loss 2.4% → 0%, Wi-Fi down to 8 Mbps for 3 s of
-  every 10 s 0.4% → 0%, Wi-Fi dead for 1.5 s of every 10 s 2.9% → 1.2%. Not tried on a phone yet.
+  every 10 s 0.4% → 0%, Wi-Fi dead for 1.5 s of every 10 s 2.9% → 1.2% (wifi19: 0.3%). With a weak 4G (8 Mbps,
+  irregular delay) and Wi-Fi dead for 0.3 s of every 5 s: Wi-Fi alone 5.9%, wifi18 2.4-2.9%, wifi19 0.3-1.9%; the
+  packets that waited arrive 0.25-0.55 s late for about a second after each outage.
+  On a phone (S21 Ultra, strong Wi-Fi, 16 Mbps camera upload, wifi18): 4G carried 1-8% of the upload instead of 21%,
+  and a ping through the tunnel averaged 34-37 ms (mdev 10-13) instead of 48 ms (mdev 53); one 2-minute run each.
 - Home's "Using N of M connections" (wifi18) counts the connections that are Active, as the Paths tab shows them.
   Before, it counted only connections downloading more than 1 Mbps, so it said 0 during an upload or while idle.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.
