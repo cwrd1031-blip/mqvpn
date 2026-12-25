@@ -279,7 +279,12 @@ tx_steer_one(mqvpn_dgram_tx_t *tx, const uint8_t *frame, size_t n, int dedup,
              const int *usable, int nu, const uint64_t *path_id, uint64_t now)
 {
     int p = mqvpn_steer_tx_pick(tx->steer_tx, usable, nu, n, now);
-    if (p < 0) return -1;
+    if (p < 0) {
+        /* one usable path: nothing to choose, but it is not handed more
+         * than it delivers either */
+        if (nu != 1) return -1;
+        p = usable[0];
+    }
     if (mqvpn_steer_tx_should_wait(tx->steer_tx, p, n, now)) return 0;
     uint64_t id = 0;
     xqc_int_t xret = tx_xqc_send(tx, frame, n, &id, 0, path_id[p]);
@@ -537,7 +542,7 @@ mqvpn_dgram_tx_refresh(mqvpn_dgram_tx_t *tx, xqc_engine_t *engine, const xqc_cid
                        "steer: packets%s resent=%" PRIu64 " (held=%" PRIu64
                        ") probes=%" PRIu64 " not_resent=%" PRIu64 " (late=%" PRIu64
                        " slow=%" PRIu64 " stalled=%" PRIu64 " other=%" PRIu64
-                       ") waited=%" PRIu64 " (dropped=%" PRIu64 ")%s",
+                       ") waited=%" PRIu64 " (dropped=%" PRIu64 ") emptied=%" PRIu64 "%s",
                        share, ss.resent - tx->steer_logged.resent,
                        ss.resent_held - tx->steer_logged.resent_held,
                        ss.probes - tx->steer_logged.probes,
@@ -547,7 +552,8 @@ mqvpn_dgram_tx_refresh(mqvpn_dgram_tx_t *tx, xqc_engine_t *engine, const xqc_cid
                        ss.nr_stalled - tx->steer_logged.nr_stalled,
                        ss.nr_other - tx->steer_logged.nr_other,
                        ss.parked - tx->steer_logged.parked,
-                       ss.park_dropped - tx->steer_logged.park_dropped, stall);
+                       ss.park_dropped - tx->steer_logged.park_dropped,
+                       ss.drains - tx->steer_logged.drains, stall);
             tx->steer_logged = ss;
             tx->steer_logged_total = total;
             tx->steer_log_us = now;

@@ -558,6 +558,152 @@ test_slow_path_share_follows_the_overflow(void)
     mqvpn_steer_tx_free(t);
 }
 
+/* One path alone behind a link of `cap` bytes/s (changed to `cap2` between
+ * t1 and t2) with a round trip of `rtt`: packets arrive every `gap`, wait in
+ * a line while should_wait says so and are dropped after 400 ms there, like
+ * the sender does it. Reports what went out and the longest time from send
+ * to report among packets sent after `from`. */
+typedef struct {
+    int offered, sent, dropped, waited;
+    uint64_t worst_us;
+} link_res_t;
+
+static void
+link_run(mqvpn_steer_tx_t *t, uint64_t rtt, uint64_t cap, uint64_t cap2, uint64_t t1,
+         uint64_t t2, uint64_t gap, uint64_t dur, uint64_t from, link_res_t *r)
+{
+    enum { W = 8192 };
+    static uint64_t due[W], sent_at[W], line[W];
+    uint64_t now = 1000 * MS, start = now, link_free = now;
+    uint64_t head = 1, tail = 1; /* ids sent: [head, tail) not yet reported */
+    int ln = 0, lh = 0;          /* the waiting line: arrival times, a ring */
+    memset(r, 0, sizeof(*r));
+    for (; now - start < dur; now += gap) {
+        while (head < tail && due[head % W] <= now) {
+            mqvpn_steer_tx_on_acked(t, head, due[head % W]);
+            if (sent_at[head % W] - start >= from &&
+                due[head % W] - sent_at[head % W] > r->worst_us)
+                r->worst_us = due[head % W] - sent_at[head % W];
+            head++;
+        }
+        line[(lh + ln++) % W] = now;
+        r->offered++;
+        while (ln) {
+            if (now - line[lh % W] > 400 * MS) {
+                lh++, ln--;
+                r->dropped++;
+                continue;
+            }
+            if (mqvpn_steer_tx_should_wait(t, 0, LEN, now)) {
+                r->waited++;
+                break;
+            }
+            uint64_t c = now - start >= t1 && now - start < t2 ? cap2 : cap;
+            if (link_free < now) link_free = now;
+            link_free += LEN * 1000000ull / c;
+            assert(tail - head < W);
+            due[tail % W] = link_free + rtt;
+            sent_at[tail % W] = now;
+            send_on(t, tail++, 0, 1, now);
+            lh++, ln--;
+            r->sent++;
+        }
+    }
+}
+
+static mqvpn_steer_tx_t *
+mk_one(uint64_t rtt)
+{
+    mqvpn_steer_tx_t *t = mqvpn_steer_tx_new();
+    assert(t);
+    mqvpn_steer_tx_bind_path(t, 0, 100);
+    mqvpn_steer_tx_set_path_rtt(t, 0, rtt);
+    return t;
+}
+
+static void
+test_one_slow_path_keeps_its_delay_bounded(void)
+{
+    /* 2.5 Mbps of video into 1 Mbps with a 300 ms round trip (3G). */
+    mqvpn_steer_tx_t *t = mk_one(300 * MS);
+    link_res_t r;
+    mqvpn_steer_tx_stats_t st;
+    link_run(t, 300 * MS, 125000, 125000, 0, 0, 4480, 30000 * MS, 3000 * MS, &r);
+    mqvpn_steer_tx_get_stats(t, &st);
+    /* unguarded, the last packet would be 18 s behind */
+    assert(r.worst_us < 1200 * MS);
+    /* and the link is used: it can take 2678 packets in 30 s */
+    assert(r.sent > 2678 * 85 / 100 && r.sent <= 2700);
+    assert(r.dropped > 0 && st.drains > 0);
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_one_path_with_room_never_waits(void)
+{
+    /* the same stream into 6 Mbps, 60 ms */
+    mqvpn_steer_tx_t *t = mk_one(60 * MS);
+    link_res_t r;
+    mqvpn_steer_tx_stats_t st;
+    link_run(t, 60 * MS, 750000, 750000, 0, 0, 4480, 20000 * MS, 0, &r);
+    mqvpn_steer_tx_get_stats(t, &st);
+    assert(r.waited == 0 && r.dropped == 0 && r.sent == r.offered);
+    assert(st.drains == 0);
+    assert(r.worst_us < 80 * MS);
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_one_path_follows_a_dip_and_comes_back(void)
+{
+    /* 6 Mbps falling to 1.6 Mbps from second 5 to second 15 */
+    mqvpn_steer_tx_t *t = mk_one(60 * MS);
+    link_res_t r;
+    link_run(t, 60 * MS, 750000, 200000, 5000 * MS, 15000 * MS, 4480, 15000 * MS,
+             7000 * MS, &r);
+    assert(r.worst_us < 700 * MS);
+    int sent_in_dip = r.sent - (int)(5000 * MS / 4480);
+    assert(sent_in_dip > 1428 * 85 / 100); /* 1428 fit in the 10 s */
+    mqvpn_steer_tx_free(t);
+
+    /* after the dip nothing waits any more */
+    t = mk_one(60 * MS);
+    link_run(t, 60 * MS, 750000, 200000, 5000 * MS, 15000 * MS, 4480, 30000 * MS,
+             18000 * MS, &r);
+    assert(r.worst_us < 100 * MS);
+    link_res_t r2;
+    mqvpn_steer_tx_free(t);
+    t = mk_one(60 * MS);
+    link_run(t, 60 * MS, 750000, 200000, 5000 * MS, 15000 * MS, 4480, 18000 * MS, 0, &r2);
+    assert(r.dropped == r2.dropped); /* no drop after second 18 */
+    mqvpn_steer_tx_free(t);
+}
+
+static void
+test_a_path_that_never_reports_is_not_closed_for_good(void)
+{
+    mqvpn_steer_tx_t *t = mk_one(60 * MS);
+    uint64_t now = 1000 * MS;
+    mqvpn_steer_tx_stats_t st;
+    for (uint64_t id = 1; id <= 5; id++)
+        send_on(t, id, 0, 1, now);
+    /* nothing comes back: the path is left alone ... */
+    now += 300 * MS;
+    assert(mqvpn_steer_tx_should_wait(t, 0, LEN, now) == 1);
+    mqvpn_steer_tx_get_stats(t, &st);
+    assert(st.drains == 1);
+    now += 4000 * MS;
+    assert(mqvpn_steer_tx_should_wait(t, 0, LEN, now) == 1);
+    /* ... but not for ever: after 5 s the five are written off */
+    now += 1100 * MS;
+    assert(mqvpn_steer_tx_should_wait(t, 0, LEN, now) == 0);
+    assert(mqvpn_steer_tx_inflight(t, 0) == 0);
+    /* and a report that still comes changes nothing */
+    assert(mqvpn_steer_tx_on_acked(t, 1, now + 1 * MS) == 0);
+    assert(mqvpn_steer_tx_inflight(t, 0) == 0);
+    mqvpn_steer_tx_free(t);
+}
+
 int
 main(void)
 {
@@ -582,6 +728,10 @@ main(void)
     RUN(test_outage_losses_do_not_count_against_the_path_later);
     RUN(test_untracked_and_recycled_ids);
     RUN(test_slow_path_share_follows_the_overflow);
+    RUN(test_one_slow_path_keeps_its_delay_bounded);
+    RUN(test_one_path_with_room_never_waits);
+    RUN(test_one_path_follows_a_dip_and_comes_back);
+    RUN(test_a_path_that_never_reports_is_not_closed_for_good);
     printf("\n=== test_steer_tx: %d passed ===\n", g_run);
     return 0;
 }

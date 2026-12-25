@@ -48,6 +48,15 @@
 #define ST_PARK_ETA     250000u
 #define ST_PARK_MAX_AGE 400000u /* a packet that waited this long is dropped */
 #define ST_PARK         1024u   /* packets that may wait; a power of two */
+/* One usable path. After its queue was found too long, for this long the
+ * path is handed only what it was measured to deliver (a lower floor, a
+ * small gain); still limited at the end, its queue is emptied again. */
+#define ST_SAT_FOR        4000000u
+#define ST_SAT_RATE_FLOOR 12500u /* 100 kbit/s */
+#define ST_SAT_LIMITED    200000u
+/* A queue not gone after this long is not coming back: reports that never
+ * arrive must not keep the only path closed. */
+#define ST_DRAIN_MAX 5000000u
 
 enum { ST_FREE = 0, ST_UNRES, ST_ACKED, ST_LOST };
 enum {
@@ -88,6 +97,13 @@ typedef struct {
     uint64_t loss_bkt;
     uint32_t ack_cur, lost_cur, ack_prev, lost_prev;
     uint64_t loss_from_us; /* losses of packets sent before this do not count */
+    /* its queue (mqvpn_steer_tx_should_wait) */
+    uint8_t draining; /* nothing more until what was sent is resolved */
+    uint64_t drain_from_us;
+    uint64_t sat_until_us; /* found full: cautious until then; 0 not */
+    uint64_t sat_rate;     /* what it delivered while it was emptied */
+    uint64_t empty_us;     /* when it last had nothing unresolved */
+    uint64_t limited_us;   /* the latest time a packet had to wait for it */
 } st_path_t;
 
 struct mqvpn_steer_tx_s {
@@ -256,22 +272,69 @@ st_stalled(const st_path_t *p, uint64_t base, uint64_t oldest_age, uint64_t now)
  * outage, not a queue): it gets a second added, so any answering path wins.
  * Loss adds a cost too, so of two paths about as fast the clean one wins.
  */
+/* The delivery time without the loss cost: what a queue or an outage adds. */
 static uint64_t
-st_eta(mqvpn_steer_tx_t *t, int pi, size_t len, uint64_t now, int *stalled)
+st_delay(mqvpn_steer_tx_t *t, int pi, size_t len, uint64_t now, int *stalled)
 {
     st_path_t *p = &t->path[pi];
     uint64_t base = st_base(p, now);
     uint64_t age = st_oldest_age(t, pi, now);
+    /* everything sent more than half a round trip ago is resolved: empty */
+    if (p->draining && age <= base / 2) {
+        p->draining = 0;
+        p->sat_until_us = now + ST_SAT_FOR; /* counted from here: a drain can take long */
+        p->empty_us = now;
+    }
     uint64_t q = age > base + ST_SLACK ? age - base - ST_SLACK : 0;
     uint64_t rate = st_rate(p, now);
-    if (!q) rate *= 2;
-    if (rate < ST_RATE_FLOOR) rate = ST_RATE_FLOOR;
-    uint64_t pred = (p->inflight + len) * 1000000u / rate;
-    uint64_t eta = base + q > pred ? base + q : pred;
+    uint64_t floor = ST_RATE_FLOOR;
+    uint64_t ahead = 0;
+    if (now < p->sat_until_us) {
+        /* Sent into an empty path, nothing has reached the far end yet: the
+         * whole round trip is still ahead of what waits behind it. */
+        uint64_t since = now - p->empty_us;
+        if (since < base) ahead = base - since;
+        /* Found full a moment ago: what it delivered then is its capacity.
+         * Remembered apart: on a slow path the window above has run out by
+         * the time its queue is empty. */
+        floor = ST_SAT_RATE_FLOOR;
+        if (rate < p->sat_rate) rate = p->sat_rate;
+        if (!q) rate += rate / 4;
+    } else if (!q) {
+        rate *= 2;
+    }
+    if (rate < floor) rate = floor;
+    uint64_t pred = (p->inflight + len) * 1000000u / rate + ahead;
+    /* What the oldest packet still out has waited is a floor, except on a
+     * path just measured full: there it is the size of the last burst, and
+     * holding back until it clears leaves the path idle in between. */
+    uint64_t eta = pred;
+    if (now >= p->sat_until_us && base + q > pred) eta = base + q;
+    if (eta < base) eta = base;
     int st = st_stalled(p, base, age, now);
-    if (st) eta += ST_STALL_COST;
+    if (st)
+        eta += ST_STALL_COST;
+    else if (p->draining)
+        eta += ST_STALL_COST / 2; /* not now, but sooner than one that is silent */
     if (stalled) *stalled = st;
-    return eta + st_loss_cost(p, now);
+    return eta;
+}
+
+static uint64_t
+st_eta(mqvpn_steer_tx_t *t, int pi, size_t len, uint64_t now, int *stalled)
+{
+    uint64_t d = st_delay(t, pi, len, now, stalled);
+    return d + st_loss_cost(&t->path[pi], now);
+}
+
+/* Beyond this delivery time a packet waits instead of being handed to the
+ * path. Never under two round trips: a path that is slow by nature (a poor
+ * 3G cell) is not a queue to wait out. */
+static uint64_t
+st_wait_limit(uint64_t base)
+{
+    uint64_t two = 2 * base + ST_SLACK;
+    return two > ST_PARK_ETA ? two : ST_PARK_ETA;
 }
 
 uint64_t
@@ -456,6 +519,7 @@ st_resolve(mqvpn_steer_tx_t *t, st_ent_t *e, int acked, uint64_t now)
         uint64_t r = (p->delivered - e->d0) * 1000000u / (now - e->t0_us);
         st_rotate(now, ST_RATE_BKT, &p->rate_bkt, &p->rate_cur, &p->rate_prev);
         if (r > p->rate_cur) p->rate_cur = r;
+        if (p->draining && r > p->sat_rate) p->sat_rate = r;
     }
 }
 
@@ -489,6 +553,7 @@ st_track(mqvpn_steer_tx_t *t, uint64_t id, int path, size_t len, uint64_t now)
     e->gen = p->gen;
     e->state = ST_UNRES;
     if (id >= t->head) t->head = id + 1;
+    if (!p->inflight) p->empty_us = now;
     p->inflight += e->len;
     p->n_unres++;
     p->last_send_us = now;
@@ -711,11 +776,82 @@ mqvpn_steer_tx_next_resend(mqvpn_steer_tx_t *t, const int *usable, int n_usable,
     return 0;
 }
 
+static void
+st_drain_start(mqvpn_steer_tx_t *t, st_path_t *p, uint64_t now)
+{
+    p->draining = 1;
+    p->drain_from_us = now;
+    p->sat_until_us = now + ST_SAT_FOR; /* moved on when the drain ends */
+    p->sat_rate = st_rate(p, now);
+    t->stats.drains++;
+}
+
+/* Stop counting what the path has not reported: a report that still comes
+ * changes nothing any more. */
+static void
+st_write_off(mqvpn_steer_tx_t *t, int pi)
+{
+    st_path_t *p = &t->path[pi];
+    for (uint64_t id = st_floor(t); id < t->head && p->n_unres; id++) {
+        st_ent_t *e = &t->ent[id & (ST_ENT - 1)];
+        if (e->id != id || e->state != ST_UNRES || e->path != pi || e->gen != p->gen)
+            continue;
+        e->state = ST_LOST;
+        p->n_unres--;
+    }
+    p->inflight = 0;
+    p->n_unres = 0;
+}
+
+/*
+ * Whether a packet should wait instead of going to the path picked for it
+ * (the earliest, or the only one). A path handed more than it delivers
+ * queues the excess: a phone's modem holds seconds of it, and the
+ * transport's own congestion control does not keep that short, so a live
+ * stream then arrives seconds late for as long as the overload lasts. So:
+ *  - a packet waits while the path's delivery time is over the limit. By
+ *    delay alone: loss ranks paths, it is no reason to hold a packet;
+ *  - once the queue was measured that long (or the path stalled), the path
+ *    gets nothing more until everything sent on it is resolved. The queue is
+ *    then empty and the next round trip measured is the path's base again:
+ *    without this the base would creep up with a standing queue, and the
+ *    limit with it;
+ *  - for ST_SAT_FOR after that the path gets only what it was measured to
+ *    deliver; still limited at the end, it is emptied again.
+ */
 int
 mqvpn_steer_tx_should_wait(mqvpn_steer_tx_t *t, int path, size_t len, uint64_t now_us)
 {
     if (!t || !st_path_ok(path) || !t->path[path].bound) return 0;
-    return st_eta(t, path, len, now_us, NULL) > ST_PARK_ETA;
+    st_path_t *p = &t->path[path];
+    int stalled = 0;
+    uint64_t d = st_delay(t, path, len, now_us, &stalled);
+    if (p->draining) {
+        if (now_us - p->drain_from_us <= ST_DRAIN_MAX) return 1;
+        st_write_off(t, path);
+        d = st_delay(t, path, len, now_us, &stalled); /* ends the drain */
+    }
+    uint64_t base = st_base(p, now_us);
+    uint64_t age = st_oldest_age(t, path, now_us);
+    if (p->sat_until_us && now_us >= p->sat_until_us) {
+        int limited = p->limited_us && now_us - p->limited_us < ST_SAT_LIMITED;
+        p->sat_until_us = 0;
+        if (limited && age > base / 2) {
+            st_drain_start(t, p, now_us);
+            return 1;
+        }
+        d = st_delay(t, path, len, now_us, &stalled); /* no longer cautious */
+    }
+    uint64_t limit = st_wait_limit(base);
+    if (d <= limit) return 0;
+    p->limited_us = now_us ? now_us : 1;
+    /* Measured, not only predicted from what is in flight, and well over
+     * the limit: a path kept at the limit by the check above is not emptied
+     * for that. */
+    if (stalled || age > limit + limit / 2 + ST_SLACK) {
+        st_drain_start(t, p, now_us);
+    }
+    return 1;
 }
 
 int
@@ -795,8 +931,11 @@ mqvpn_steer_tx_probe_due(mqvpn_steer_tx_t *t, const int *usable, int n_usable, i
             p->last_send_us > p->last_probe_us ? p->last_send_us : p->last_probe_us;
         uint64_t gap = ST_PROBE_GAP;
         uint64_t age = st_oldest_age(t, pi, now_us);
-        if (age < ST_PROBE_FAST_FOR && st_stalled(p, st_base(p, now_us), age, now_us))
-            gap = ST_PROBE_GAP_STALLED;
+        int stalled = st_stalled(p, st_base(p, now_us), age, now_us);
+        if (age < ST_PROBE_FAST_FOR && stalled) gap = ST_PROBE_GAP_STALLED;
+        /* being emptied and answering: a copy would only overtake the
+         * packets that wait for it */
+        if (p->draining && !stalled) continue;
         if (last && now_us - last < gap) continue;
         p->last_probe_us = now_us ? now_us : 1;
         t->stats.probes++;

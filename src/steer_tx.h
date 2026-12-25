@@ -79,7 +79,9 @@ int mqvpn_steer_tx_probe_due(mqvpn_steer_tx_t *t, const int *usable, int n_usabl
  * path can take them: a short outage is bridged without loading the slow
  * path beyond what it carries. A packet that waited 400 ms is dropped.
  */
-/* 1: the path (from mqvpn_steer_tx_pick) cannot deliver soon, wait. */
+/* 1: the path (from mqvpn_steer_tx_pick, or the only usable one) cannot
+ * deliver soon, wait. A path found with a long queue is left alone until the
+ * queue is gone, and is then handed only what it was measured to deliver. */
 int mqvpn_steer_tx_should_wait(mqvpn_steer_tx_t *t, int path, size_t len,
                                uint64_t now_us);
 /* Keep a framed packet at the end of the line. 1 kept; 0 it cannot be (too
@@ -106,6 +108,7 @@ typedef struct {
     uint64_t stall_seen[8]; /* picks that found the path stalled */
     uint64_t parked;        /* packets that waited for a path */
     uint64_t park_dropped;  /* of those: dropped, waited too long or line full */
+    uint64_t drains;        /* times a path was left alone to empty its queue */
 } mqvpn_steer_tx_stats_t;
 void mqvpn_steer_tx_get_stats(const mqvpn_steer_tx_t *t, mqvpn_steer_tx_stats_t *out);
 /* The delivery time pick compares, in us (tests). */

@@ -34,6 +34,15 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
   instead of piling up on 4G, and leave as soon as a connection can take them; a connection that stopped answering
   is asked again every 25 ms, and a lost packet may go out again on the connection that lost it. The log line
   `steer: packets …` (every 10 s) also says why lost packets were not sent again and how many packets waited.
+  Since wifi20 the same limit holds when only one connection is left (Wi-Fi gone, 4G fallen to 3G): the connection
+  is never handed more than it delivers. Before, the excess queued in the phone's modem and the picture arrived
+  seconds late for as long as the camera sent more than the link carried (up to 27 s in a walk test, and the viewer
+  gave up); now what the link cannot carry is dropped after 0.4 s and the rest arrives within about a second
+  (limit: 0.25 s or two round trips of the link). Simulated, a 2.5 Mbps stream on one link, delay of what arrives
+  (median / 95th percentile) without → with the limit: 1.6 Mbps link 2.2 / 2.4 s → 0.6 / 0.6 s; 1 Mbps link with
+  a 0.3 s round trip 4.9 / 5.8 s → 1.0 / 1.1 s; 6 Mbps link dipping to 1.6 Mbps 3.3 / 7.3 s → 0.04 / 0.6 s; link
+  dead for 1.5 s of every 10 s 0.04 / 1.4 s → 0.04 / 0.3 s; a link with room: unchanged. It cannot make a slow
+  link carry more: a camera that keeps sending 2.5 Mbps into 1 Mbps still loses 60% of its packets.
   Upload only: what the server sends is split as before, so a ping through the tunnel still shows the old jitter on
   its way back. TCP is not affected. Not used together with "Error correction (FEC) on uploads", and flows that
   "Smooth out packet order" handles are split the old way. No server change (`Steer` in `[Multipath]`, see
