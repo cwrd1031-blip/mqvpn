@@ -5,6 +5,7 @@ package com.mqvpn.sdk.network
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -14,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.shadows.ShadowConnectivityManager
+import java.net.InetAddress
 
 /**
  * NetworkSelector unit tests + PathBinder structural checks. fd-level
@@ -77,6 +79,21 @@ class PathBinderTest {
         assertTrue("bindAndDetachUdp should exist", methods.contains("bindAndDetachUdp"))
         assertTrue("bindAndDetachUdpByLocalAddr should exist",
             methods.contains("bindAndDetachUdpByLocalAddr"))
+    }
+
+    // A network that has only just come up (a phone hotspot) can take seconds
+    // to answer a lookup, or fail it; the path would wait for it.
+    @Test
+    fun `a server known to be IPv4 is not looked up again on a network with IPv4`() {
+        val v4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+        val v6 = InetAddress.getByAddress(ByteArray(16) { 1 })
+        assertTrue(PathBinder.lookupNotNeeded(v4, networkHasIpv4 = true))
+        assertFalse(
+            "an IPv6-only network needs its own answer (NAT64)",
+            PathBinder.lookupNotNeeded(v4, networkHasIpv4 = false),
+        )
+        assertFalse(PathBinder.lookupNotNeeded(v6, networkHasIpv4 = true))
+        assertFalse("nothing known yet", PathBinder.lookupNotNeeded(null, networkHasIpv4 = true))
     }
 
     @Test

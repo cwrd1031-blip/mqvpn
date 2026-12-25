@@ -45,6 +45,12 @@ tag `v0.25.0`) with these additions: **VPN only on Wi-Fi**, **Sign in with accou
   packets that waited arrive 0.25-0.55 s late for about a second after each outage.
   On a phone (S21 Ultra, strong Wi-Fi, 16 Mbps camera upload, wifi18): 4G carried 1-8% of the upload instead of 21%,
   and a ping through the tunnel averaged 34-37 ms (mdev 10-13) instead of 48 ms (mdev 53); one 2-minute run each.
+- **On the move** (wifi20, found in a walk test with a phone hotspot and 4G falling to 3G): a network that has just
+  come up is used at once. Before, the app looked the server's name up on every new network first; on a hotspot
+  that took 5 s or failed, and after a failure the network stayed unused until its next change (77 s in the test).
+  Now a server already known to be IPv4 is not looked up again on a network with an IPv4 address, and a bind that
+  fails is tried again (after 0.5, 1, 2, 4, 8 s, then every 15 s, for about 75 s) while the network stays up.
+  And a client waiting to reconnect (5 s, doubling up to 60 s) tries 0.3 s after a network appears.
 - Home's "Using N of M connections" (wifi18) counts the connections that are Active, as the Paths tab shows them.
   Before, it counted only connections downloading more than 1 Mbps, so it said 0 during an upload or while idle.
 - Starts again after a reboot. Shows a silent "VPN only on Wi-Fi" notification while watching.

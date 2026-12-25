@@ -17,6 +17,7 @@ import com.mqvpn.sdk.network.PathBinder
 import com.mqvpn.sdk.runtime.ExecutorStoppedException
 import com.mqvpn.sdk.runtime.MqvpnExecutor
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Failover: networks of a type the config marks as backup are the backups of the others. */
@@ -50,11 +51,13 @@ internal class PathManager(
     private val onFatal: (String) -> Unit,
     private val bindUdp: (Network, String, Int, (Int) -> Boolean) -> Int =
         { network, host, port, prot ->
-            PathBinder.bindAndDetachUdp(network, host, port, prot)
+            PathBinder.bindAndDetachUdp(network, host, port, prot, networkMonitor.hasIpv4(network))
         },
     private val closeFd: (Int) -> Unit = ::closeFdSafe,
     /** Whether a network joins as a backup path (MQVPN_PATH_FLAG_BACKUP). */
     private val isBackup: (NetworkPath) -> Boolean = { false },
+    /** Waits before each further try of a bind that failed. */
+    private val bindRetryDelaysMs: List<Long> = BIND_RETRY_DELAYS_MS,
 ) {
     private var connected = false
     private val pathHandles = mutableMapOf<Network, Long>()  // network → pathHandle
@@ -77,7 +80,7 @@ internal class PathManager(
         val network = event.path.network
         val name = event.path.name
 
-        val fd = bindUdp(network, serverHost, serverPort, protector)
+        val fd = bindWithRetry(network, name)
         if (fd < 0) {
             Log.e(TAG, "Failed to bind socket for $name, will retry on next event")
             networkMonitor.removeNetwork(network)
@@ -114,6 +117,26 @@ internal class PathManager(
             return
         }
         Log.i(TAG, "Path added: $name (handle=$handle, fd=$fd)")
+    }
+
+    /**
+     * Binds the path's socket, trying again while the network stays up. A
+     * bind can fail on a network that has only just validated (a phone
+     * hotspot whose DNS does not answer yet), and no further network event
+     * may follow for minutes: the network would then carry no path. The
+     * network stays in the monitor's active set meanwhile, so no second
+     * Available starts a bind beside this one.
+     */
+    private suspend fun bindWithRetry(network: Network, name: String): Int {
+        var fd = bindUdp(network, serverHost, serverPort, protector)
+        for (waitMs in bindRetryDelaysMs) {
+            if (fd >= 0 || !networkMonitor.activeNetworks.containsKey(network)) break
+            Log.w(TAG, "Bind for $name failed, trying again in $waitMs ms")
+            delay(waitMs)
+            if (!networkMonitor.activeNetworks.containsKey(network)) break // lost meanwhile
+            fd = bindUdp(network, serverHost, serverPort, protector)
+        }
+        return fd
     }
 
     private suspend fun handleLost(event: NetworkEvent.Lost) {
@@ -197,6 +220,10 @@ internal class PathManager(
             val err = NativeBridge.closeFd(fd)
             if (err != 0) Log.w(TAG, "close fd=$fd failed: ${OsConstants.errnoName(err) ?: err}")
         }
+
+        /** About 75 s of further tries; after that the next network event tries again. */
+        internal val BIND_RETRY_DELAYS_MS: List<Long> =
+            listOf(500L, 1_000L, 2_000L, 4_000L, 8_000L, 15_000L, 15_000L, 15_000L, 15_000L)
 
         /** [handleAvailable]: network lost during the bind. Below every [MqvpnTunnel.addPath] error. */
         private const val ABORT_LOST_DURING_BIND = -1000L

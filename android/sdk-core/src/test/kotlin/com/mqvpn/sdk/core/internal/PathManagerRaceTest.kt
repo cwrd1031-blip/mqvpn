@@ -306,6 +306,100 @@ class PathManagerRaceTest {
         assertEquals("a refused Lost closes nothing", listOf(FAKE_FD), closed)
     }
 
+    @Test
+    fun `a bind that fails is tried again while the network stays up`() = runBlocking {
+        val monitor = NetworkMonitor(RuntimeEnvironment.getApplication())
+        val net = newNetwork(netId = 400)
+        val path = NetworkPath(net, PathType.WIFI, "wifi-400", isMetered = false)
+        injectActiveNetwork(monitor, net, path)
+
+        val bindCalls = AtomicInteger(0)
+        val closed = mutableListOf<Int>()
+        val pm = PathManager(
+            executor = syncExecutor,
+            tunnel = createDummyTunnel(),
+            networkMonitor = monitor,
+            protector = { true },
+            serverHost = "vpn.example",
+            serverPort = 443,
+            onFatal = { fail("no fatal expected: $it") },
+            // The server name does not resolve yet on the first two tries.
+            bindUdp = { _, _, _, _ -> if (bindCalls.incrementAndGet() < 3) -1 else FAKE_FD },
+            closeFd = { closed.add(it) },
+            bindRetryDelaysMs = listOf(1L, 1L, 1L, 1L),
+        )
+
+        pm.handleEvent(NetworkEvent.Available(path))
+
+        assertEquals("two failures, then the bind that works", 3, bindCalls.get())
+        // addPath was reached: the destroyed dummy tunnel refuses, so the fd is closed.
+        assertEquals(listOf(FAKE_FD), closed)
+        assertTrue("the network is still the monitor's", monitor.activeNetworks.containsKey(net))
+    }
+
+    @Test
+    fun `a bind that keeps failing gives the network back to the monitor`() = runBlocking {
+        val monitor = NetworkMonitor(RuntimeEnvironment.getApplication())
+        val net = newNetwork(netId = 401)
+        val path = NetworkPath(net, PathType.WIFI, "wifi-401", isMetered = false)
+        injectActiveNetwork(monitor, net, path)
+
+        val bindCalls = AtomicInteger(0)
+        val closed = mutableListOf<Int>()
+        val pm = PathManager(
+            executor = syncExecutor,
+            tunnel = createDummyTunnel(),
+            networkMonitor = monitor,
+            protector = { true },
+            serverHost = "vpn.example",
+            serverPort = 443,
+            onFatal = { fail("no fatal expected: $it") },
+            bindUdp = { _, _, _, _ -> bindCalls.incrementAndGet(); -1 },
+            closeFd = { closed.add(it) },
+            bindRetryDelaysMs = listOf(1L, 1L),
+        )
+
+        pm.handleEvent(NetworkEvent.Available(path))
+
+        assertEquals("the first try and one per wait", 3, bindCalls.get())
+        assertTrue(closed.isEmpty())
+        assertFalse(
+            "removed, so the next network event announces it again",
+            monitor.activeNetworks.containsKey(net),
+        )
+    }
+
+    @Test
+    fun `a network lost while its bind waits is not tried again`() = runBlocking {
+        val monitor = NetworkMonitor(RuntimeEnvironment.getApplication())
+        val net = newNetwork(netId = 402)
+        val path = NetworkPath(net, PathType.WIFI, "wifi-402", isMetered = false)
+        injectActiveNetwork(monitor, net, path)
+
+        val bindCalls = AtomicInteger(0)
+        val pm = PathManager(
+            executor = syncExecutor,
+            tunnel = createDummyTunnel(),
+            networkMonitor = monitor,
+            protector = { true },
+            serverHost = "vpn.example",
+            serverPort = 443,
+            onFatal = { fail("no fatal expected: $it") },
+            bindUdp = { n, _, _, _ ->
+                bindCalls.incrementAndGet()
+                monitor.removeNetwork(n) // the network goes away during the first try
+                -1
+            },
+            closeFd = { fail("nothing was bound") },
+            bindRetryDelaysMs = listOf(1L, 1L, 1L),
+        )
+
+        pm.handleEvent(NetworkEvent.Available(path))
+
+        assertEquals(1, bindCalls.get())
+        assertTrue(readPathHandles(pm).isEmpty())
+    }
+
     private fun newNetwork(netId: Int): Network {
         // ShadowNetwork.newInstance(int) is the canonical way; fall back to
         // reflection on the (int) constructor for Robolectric versions that

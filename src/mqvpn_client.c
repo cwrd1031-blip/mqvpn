@@ -66,6 +66,9 @@
 
 #define MAX_CAPSULE_BUF           65536
 #define RECONNECT_BACKOFF_MAX_SEC 60
+/* A path added while the client waits to reconnect brings the attempt
+ * forward to this long from now: time for a second network to join it. */
+#define RECONNECT_ON_PATH_ADD_US 300000
 /* Force-close the QUIC handshake if it doesn't progress past CONNECTING within
  * this window, so a dead first-listed path triggers reconnect (and primary_path_idx
  * rotation, issue #46) rather than waiting for xquic's idle_time_out (120s). */
@@ -3658,6 +3661,17 @@ mqvpn_client_add_path(mqvpn_client_t *c, const mqvpn_path_desc_t *desc,
 
     path_event_ctx_t add_ctx = {.now_us = client_now_us(c)};
     path_on_event(c, p, PATH_EVENT_ADD, &add_ctx);
+
+    /* A network came up while the client waits to reconnect: do not sit out
+     * the rest of a backoff that can reach a minute (a phone back in
+     * coverage). A later attempt is only ever brought forward. */
+    if (c->state == MQVPN_STATE_RECONNECTING && c->reconnect_scheduled_us != 0) {
+        uint64_t soon = add_ctx.now_us + RECONNECT_ON_PATH_ADD_US;
+        if (c->reconnect_scheduled_us > soon) {
+            c->reconnect_scheduled_us = soon;
+            LOG_I(c, "path[%s] added while waiting to reconnect: trying now", p->name);
+        }
+    }
 
     if (outcome) *outcome = MQVPN_ADD_PATH_OK;
     if (c->multipath_ready && c->config.multipath && c->conn && !c->hold_extra_paths) {

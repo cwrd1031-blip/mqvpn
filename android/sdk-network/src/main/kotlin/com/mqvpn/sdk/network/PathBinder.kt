@@ -9,11 +9,13 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketAddress
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Creates UDP sockets bound to a [Network] and hands the raw fd to the caller.
@@ -34,6 +36,8 @@ object PathBinder {
      *
      * @param network Network to bind to, or null for default network.
      * @param protector VpnService.protect() callback, used only when network is null.
+     * @param networkHasIpv4 The network has an IPv4 address of its own. With
+     *   it, a server name already known to be IPv4 is not looked up again.
      * @return Raw fd (the caller owns it and must close it), or -1 on error.
      */
     fun bindAndDetachUdp(
@@ -41,9 +45,10 @@ object PathBinder {
         remoteHost: String,
         remotePort: Int,
         protector: ((Int) -> Boolean)? = null,
+        networkHasIpv4: Boolean = false,
     ): Int {
         return try {
-            doBindAndDetach(network, remoteHost, protector)
+            doBindAndDetach(network, remoteHost, protector, networkHasIpv4)
         } catch (e: Exception) {
             Log.e(TAG, "bindAndDetachUdp failed: ${e.message}", e)
             -1
@@ -71,17 +76,41 @@ object PathBinder {
         }
     }
 
+    // The server's address as last looked up, per name. Only its family is
+    // used, to choose a socket's.
+    private val lastResolved = ConcurrentHashMap<String, InetAddress>()
+
+    /**
+     * Whether a lookup that answered [known] before can be skipped on a
+     * network: the server is IPv4 and the network has an IPv4 address, so an
+     * IPv4 socket reaches it. The lookup is worth skipping: on a network that
+     * has only just come up (a phone hotspot) it can take seconds or fail,
+     * and the path waits for it.
+     */
+    internal fun lookupNotNeeded(known: InetAddress?, networkHasIpv4: Boolean): Boolean =
+        networkHasIpv4 && known is Inet4Address
+
     private fun doBindAndDetach(
         network: Network?,
         remoteHost: String,
         protector: ((Int) -> Boolean)?,
+        networkHasIpv4: Boolean,
     ): Int {
         // Resolve on the target network: on NAT64 networks this yields the
         // DNS64 IPv6 address, which picks the socket's address family.
-        val serverAddr = if (network != null) {
-            network.getByName(remoteHost)
+        val known = lastResolved[remoteHost]
+        val serverAddr = if (network != null && known != null &&
+            lookupNotNeeded(known, networkHasIpv4)
+        ) {
+            known
         } else {
-            InetAddress.getByName(remoteHost)
+            val looked = if (network != null) {
+                network.getByName(remoteHost)
+            } else {
+                InetAddress.getByName(remoteHost)
+            }
+            lastResolved[remoteHost] = looked
+            looked
         }
         val useIpv6 = serverAddr is Inet6Address
 

@@ -4319,6 +4319,44 @@ TEST(path_fail_no_answer_on_stalled_primary)
     mqvpn_client_destroy(c);
 }
 
+/* A network that comes up while the client waits to reconnect brings the
+ * attempt forward (a phone back in coverage must not sit out a backoff that
+ * can reach a minute); it never pushes an attempt back. */
+TEST(path_added_while_reconnecting_brings_the_attempt_forward)
+{
+    fake_transport_t *t;
+    mqvpn_client_t *c = make_clocked_connecting_client(&t, FAKE_ACCEPT_ALL);
+    ASSERT_EQ(mqvpn_client_connect(c), MQVPN_OK);
+    g_recovery_fake_now_us += STALL_THRESHOLD_US;
+    mqvpn_client_tick(c);
+    g_recovery_fake_now_us += 10 * 1000000;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_RECONNECTING);
+    uint64_t due = mqvpn_client_test_get_reconnect_scheduled_us(c);
+    ASSERT_EQ(due >= g_recovery_fake_now_us + 2 * 1000000, 1);
+
+    fake_transport_t *t2 = next_fake();
+    t2->mode = FAKE_ACCEPT_ALL;
+    ASSERT_NE(mqvpn_client_add_path(c, NULL, fake_path_ops(), t2, NULL),
+              (mqvpn_path_handle_t)-1);
+    uint64_t soon = mqvpn_client_test_get_reconnect_scheduled_us(c);
+    ASSERT_EQ(soon, g_recovery_fake_now_us + 300000);
+
+    g_recovery_fake_now_us += 100000; /* a second network a moment later */
+    fake_transport_t *t3 = next_fake();
+    t3->mode = FAKE_ACCEPT_ALL;
+    ASSERT_NE(mqvpn_client_add_path(c, NULL, fake_path_ops(), t3, NULL),
+              (mqvpn_path_handle_t)-1);
+    ASSERT_EQ(mqvpn_client_test_get_reconnect_scheduled_us(c), soon);
+
+    mqvpn_client_tick(c); /* not due yet */
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_RECONNECTING);
+    g_recovery_fake_now_us += 200000;
+    mqvpn_client_tick(c);
+    ASSERT_EQ(mqvpn_client_get_state(c), MQVPN_STATE_CONNECTING);
+    mqvpn_client_destroy(c);
+}
+
 /* A path whose sends fail before it came up says so, and the watchdog keeps
  * that cause rather than the vaguer "no answer". */
 TEST(path_fail_send_before_active)
@@ -6587,6 +6625,7 @@ main(void)
 #endif
     run_handshake_timeout_flag();
     run_path_fail_no_answer_on_stalled_primary();
+    run_path_added_while_reconnecting_brings_the_attempt_forward();
     run_path_fail_send_before_active();
     run_stall_after_reported_failure_is_no_timeout();
     run_send_failure_names_only_its_attempt();

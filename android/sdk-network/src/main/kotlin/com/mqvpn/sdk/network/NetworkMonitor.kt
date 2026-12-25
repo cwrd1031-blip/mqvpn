@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
 import androidx.core.content.getSystemService
+import java.net.Inet4Address
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -112,6 +113,14 @@ class NetworkMonitor(
             holds += hold
         }
     }
+
+    /** Whether [network] has an IPv4 address of its own (so it is not IPv6-only behind NAT64). */
+    fun hasIpv4(network: Network): Boolean =
+        try {
+            cm.getLinkProperties(network)?.linkAddresses?.any { it.address is Inet4Address } == true
+        } catch (e: RuntimeException) {
+            false // the network went away: let the bind look the name up
+        }
 
     /** Remove a network so the next capability or link-property update treats it as new. */
     fun removeNetwork(network: Network) {
